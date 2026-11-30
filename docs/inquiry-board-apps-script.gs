@@ -588,12 +588,33 @@ function weeklyActions_(D) {
   if (D.dlTodo.length) a.push(['다운로드 후속 연락', '미연락 ' + D.dlTodo.length + '곳 (' + D.dlTodo.slice(0, 3).map((x) => x.company).join(', ') + (D.dlTodo.length > 3 ? ' 등' : '') + ')']);
   return a;
 }
+// HTML → PDF. 구글 문서로 변환 후 PDF로 내보내야 표 칸 배경색이 보임 (기본 변환은 배경색 미지원).
+// 드라이브·문서 권한 필요 (처음 1회 승인). 임시 문서는 바로 휴지통으로. 실패하면 기본 변환으로 대체
+function htmlToPdf_(html, name) {
+  let id = '';
+  try {
+    const bd = 'smgWeekly' + Date.now(), meta = { name: '_주간보고_임시', mimeType: 'application/vnd.google-apps.document' };
+    const body = '--' + bd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + bd + '\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n' + html + '\r\n--' + bd + '--';
+    const res = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', { method: 'post', contentType: 'multipart/related; boundary=' + bd,
+      payload: Utilities.newBlob(body).getBytes(), headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) throw new Error('문서 변환 응답 ' + res.getResponseCode());
+    id = JSON.parse(res.getContentText()).id;
+    try { const doc = DocumentApp.openById(id), b = doc.getBody(); b.setPageWidth(595.3).setPageHeight(841.9).setMarginTop(22).setMarginBottom(22).setMarginLeft(24).setMarginRight(24); doc.saveAndClose(); } catch (err) {}
+    const pdf = DriveApp.getFileById(id).getAs('application/pdf').setName(name);
+    return pdf;
+  } catch (err) {
+    try { mail_(notifyAdmin_(), '[주간 보고] 문서 경유 PDF 실패 → 기본 변환 사용', String(err) + '\nApps Script에서 주간보고발송을 한 번 실행해 드라이브·문서 권한을 승인해 주세요.'); } catch (e) {}
+    return Utilities.newBlob(html, 'text/html', 'report.html').getAs('application/pdf').setName(name);
+  } finally {
+    if (id) { try { DriveApp.getFileById(id).setTrashed(true); } catch (err) {} }
+  }
+}
 function weeklyHtml_(D, test) {
   const tz = D.tz, w = D.w, sun = new Date(w.end.getTime() - 864e5), mo = Utilities.formatDate(D.ref, tz, 'M'), wk = Math.ceil((w.mon.getDate() + new Date(w.mon.getFullYear(), w.mon.getMonth(), 1).getDay() - 1) / 7) || 1;
   const E = esc_, md = D.md, act = weeklyActions_(D), th = 'font-size:11px;color:#1e3a8a;text-align:left;padding:3px 7px;border-bottom:1.5px solid #1e3a8a', td = 'font-size:11px;padding:3px 7px;border-bottom:1px solid #e2e8f0;vertical-align:top', hl = 'background:#fffbeb;font-weight:bold;';
-  // Apps Script PDF 변환은 배경색을 그리지 않음 → 지난주 건은 첫 칸 주황 ● + 굵은 글씨로 표시
-  const MK = '<span style="color:#ea580c">● </span>';
-  const cell = (x, on, extra, first) => '<td style="' + td + (on ? ';font-weight:bold' : '') + (extra || '') + '">' + (on && first ? MK : '') + x + '</td>';
+  // 지난주 건: 노란 배경(구글 문서 경유 PDF에서 표시) + 첫 칸 주황 ● + 굵은 글씨 (배경이 안 나오는 대체 변환에서도 구분되도록)
+  const MK = '<span style="color:#ea580c">● </span>', HLC = '#fde68a';
+  const cell = (x, on, extra, first) => '<td' + (on ? ' bgcolor="' + HLC + '"' : '') + ' style="' + td + (on ? ';font-weight:bold;background-color:' + HLC : '') + (extra || '') + '">' + (on && first ? MK : '') + x + '</td>';
   const tag = (t, bg, fg) => '<span style="font-size:10px;font-weight:bold;color:' + fg + '">' + E(t) + '</span>';
   const h2 = (t) => '<div style="font-size:13px;font-weight:bold;color:#1e3a8a;margin:10px 0 5px;padding-bottom:3px;border-bottom:2px solid #1e3a8a">' + t + '</div>';
   const tbl = (heads, rows) => '<table style="border-collapse:collapse;width:100%"><tr>' + heads.map((x) => '<th style="' + th + '">' + x + '</th>').join('') + '</tr>' + rows.join('') + '</table>';
@@ -601,7 +622,7 @@ function weeklyHtml_(D, test) {
   const kpi = (lb, v, u, m) => '<td style="width:25%;padding:6px 12px;border:1px solid #cbd5e1;border-top:3px solid #1e3a8a;vertical-align:top"><div style="font-size:11px;color:#64748b;font-weight:bold">' + lb + '</div><div style="font-size:20px;font-weight:bold;margin-top:1px;color:#1e3a8a">' + E(v) + '<span style="font-size:13px">' + u + '</span></div><div style="font-size:10.5px;color:#64748b">' + m + '</div></td>';
   let h = '<html><head><meta charset="utf-8"></head><body style="margin:0;font-family:\'Malgun Gothic\',\'Noto Sans KR\',sans-serif;color:#0f172a">';
   if (test) h += '<div style="color:#92400e;font-size:10.5px;padding:2px 24px">[테스트 발송 — 관리자에게만 보냄]</div>';
-  h += '<div style="padding:8px 24px 6px;border-bottom:3px solid #1e3a8a"><div style="font-size:20px;font-weight:bold;color:#1e3a8a">SMG 홈페이지 주간 보고</div><div style="font-size:11px;color:#475569;margin-top:3px">' + mo + '월 ' + wk + '주차 · ' + md(w.mon) + '(월) ~ ' + md(sun) + '(일) &nbsp;|&nbsp; ' + Utilities.formatDate(new Date(), tz, 'M/d HH:mm') + ' 자동 생성 &nbsp;|&nbsp; <span style="color:#ea580c">●</span> = 지난주 발생 건 &nbsp;|&nbsp; 영업 정보 포함 — 외부 공유 금지</div></div><div style="padding:0 24px">';
+  h += '<div style="padding:8px 24px 6px;border-bottom:3px solid #1e3a8a"><div style="font-size:20px;font-weight:bold;color:#1e3a8a">SMG 홈페이지 주간 보고</div><div style="font-size:11px;color:#475569;margin-top:3px">' + mo + '월 ' + wk + '주차 · ' + md(w.mon) + '(월) ~ ' + md(sun) + '(일) &nbsp;|&nbsp; ' + Utilities.formatDate(new Date(), tz, 'M/d HH:mm') + ' 자동 생성 &nbsp;|&nbsp; <span style="color:#ea580c">●</span>·노란색 = 지난주 발생 건 &nbsp;|&nbsp; 영업 정보 포함 — 외부 공유 금지</div></div><div style="padding:0 24px">';
   h += h2('1. 한눈에 보기') + '<table style="border-collapse:collapse;width:100%"><tr>' + kpi('신규 견적·기술 문의', D.newW.length, '건', mo + '월 누계 ' + D.newM + '건') + kpi('자료 다운로드', D.dlW.reduce((a, x) => a + x.n, 0), '건', mo + '월 누계 ' + D.dlM.reduce((a, x) => a + x.n, 0) + '건') +
     kpi('방문자', D.k.visW, '명', mo + '월 누계 ' + E(D.k.visM) + '명') + kpi('구글 검색 클릭', D.k.clkW, '회', mo + '월 누계 ' + E(D.k.clkM) + '회') + '</tr></table>' +
     '<div style="font-size:10.5px;color:#64748b;margin-top:4px">진행 중 문의 ' + D.open.length + '건 · 기한 내 회신율 ' + D.onTime + ' (' + mo + '월)</div>';
@@ -627,7 +648,7 @@ function weeklyReportMail_() {
   if (!to) return;
   const now = new Date(), D = weeklyData_(now), R = weeklyHtml_(D, test), tz = D.tz;
   let pdf;
-  try { pdf = Utilities.newBlob(R.html, 'text/html', 'report.html').getAs('application/pdf').setName('SMG_홈페이지_주간보고_' + Utilities.formatDate(D.w.mon, tz, 'yyMMdd') + '.pdf'); }
+  try { pdf = htmlToPdf_(R.html, 'SMG_홈페이지_주간보고_' + Utilities.formatDate(D.w.mon, tz, 'yyMMdd') + '.pdf'); }
   catch (err) { mail_(notifyAdmin_(), '[주간 보고] PDF 생성 실패 ' + R.label, String(err)); return; }
   const nNew = D.newW.length, nDl = D.dlW.reduce((a, x) => a + x.n, 0), sh = ss_().getSheetByName(WEEKLY_TAB);
   const link = ss_().getUrl() + (sh ? '#gid=' + sh.getSheetId() : '');
