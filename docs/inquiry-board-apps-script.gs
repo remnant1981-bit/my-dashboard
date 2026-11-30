@@ -523,9 +523,98 @@ function nudgeMail_() {
   Object.keys(teams).forEach((t) => { if (mails[t]) mail_(mails[t], '[업데이트 확인 요청] ' + t + ' ' + teams[t].length + '건', nudgeBody_(teams[t])); });
   mail_(notifyAdmin_(), '[업데이트 확인 요청] 전체 ' + items.length + '건', nudgeBody_(items));
 }
-// ── 주간 보고 (월요일 아침): '보고' 탭을 PDF로 첨부해 설정 탭 "주간 보고 받는 사람"에게 발송 ──
-// PDF 내보내기에 드라이브 읽기 권한이 필요함 (처음 1회 승인): DriveApp.getFileById
+// ── 주간 보고 (월요일 아침): 시트 데이터로 한 장짜리 보고서(HTML)를 만들어 PDF로 첨부, 메일 본문은 짧게 ──
 const WEEKLY_TAB = '보고', WEEKLY_CFG = '주간 보고 받는 사람', WEEKLY_MODE = '주간 보고 발송', WEEKLY_HOUR = '주간 보고 시각(시)';
+const INTERNAL_MAIL = /@sungsil\.com\s*$/i; // 사내 다운로드는 보고에서 제외
+function esc_(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function isDate_(v) { return Object.prototype.toString.call(v) === '[object Date]' && !isNaN(v.getTime()); }
+function asDate_(v) { // Date 또는 'yyyy-MM-dd HH:mm' / 'MM-dd(요일)'(올해) 글자 → Date
+  if (isDate_(v)) return v; const t = String(v || ''), m = t.match(/(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0));
+  const s = t.match(/^\s*(\d{1,2})-(\d{1,2})\b/); return s ? new Date(new Date().getFullYear(), +s[1] - 1, +s[2]) : null; }
+function rows_(name) { const sh = ss_().getSheetByName(name); if (!sh || sh.getLastRow() < 2) return { c: {}, v: [] }; const c = cols_(sh); return { c: c, v: sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues() }; }
+// 지난주(월~일)·이번 달 범위
+function weekRange_(now) { const mon = new Date(now); mon.setHours(0, 0, 0, 0); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7) - 7); const end = new Date(mon); end.setDate(mon.getDate() + 7); return { mon: mon, end: end }; }
+function weeklyData_(now) {
+  const tz = Session.getScriptTimeZone(), w = weekRange_(now), today = new Date(now); today.setHours(0, 0, 0, 0);
+  const ref = new Date(w.mon), m0 = new Date(ref.getFullYear(), ref.getMonth(), 1), m1 = new Date(ref.getFullYear(), ref.getMonth() + 1, 1);
+  const inW = (d) => d && d >= w.mon && d < w.end, inM = (d) => d && d >= m0 && d < m1, md = (d) => Utilities.formatDate(d, tz, 'M/d');
+  const q = rows_(SHEET), c = q.c, g = (r, k) => (c[k] ? r[c[k] - 1] : '');
+  const inq = q.v.filter((r) => String(g(r, FIELDS.company)).trim() && !NA_STAGE.test(String(g(r, H.stage))));
+  const open = inq.filter((r) => String(g(r, FIELDS.status)).trim() !== '완료').map((r) => {
+    const due = asDate_(g(r, H.due)), rep = asDate_(g(r, H.replied));
+    return { company: g(r, FIELDS.company), product: g(r, '제품 분류') || catName_(g(r, FIELDS.product)), owner: String(g(r, H.owner)).trim(), team: g(r, H.team), stage: String(g(r, H.stage)).trim() || String(g(r, FIELDS.status)).trim(), due: due, replied: rep, time: asDate_(g(r, FIELDS.time)), memo: String(g(r, H.memo) || '') };
+  }).sort((a, b) => (a.due ? a.due.getTime() : 9e15) - (b.due ? b.due.getTime() : 9e15));
+  const newW = inq.filter((r) => inW(asDate_(g(r, FIELDS.time)))).map((r) => ({ time: asDate_(g(r, FIELDS.time)), company: g(r, FIELDS.company), product: g(r, FIELDS.items) || catName_(g(r, FIELDS.product)) || g(r, '제품 분류'), team: g(r, H.team), status: g(r, FIELDS.status) }));
+  const newM = inq.filter((r) => inM(asDate_(g(r, FIELDS.time)))).length;
+  const repM = inq.filter((r) => inM(asDate_(g(r, FIELDS.time))) && asDate_(g(r, H.replied))), onTime = repM.filter((r) => { const d = asDate_(g(r, H.due)), p = asDate_(g(r, H.replied)); return !d || p <= new Date(d.getTime() + 864e5 - 1); }).length;
+  // 다운로드: 사내 메일·정보 오류 제외, 같은 회사+이메일은 묶어서 n회
+  const d = rows_(DL_SHEET), dc = d.c, dg = (r, k) => (dc[k] ? r[dc[k] - 1] : '');
+  const dl = d.v.filter((r) => asDate_(dg(r, '일시')) && !INTERNAL_MAIL.test(String(dg(r, '이메일'))) && !/^정보 오류/.test(String(dg(r, '후속 상태'))));
+  const group = (list) => { const m = {}, out = []; list.forEach((r) => { const k = (String(dg(r, '회사명')) + '|' + String(dg(r, '이메일'))).toLowerCase(); if (m[k]) { m[k].n++; return; } m[k] = { time: asDate_(dg(r, '일시')), company: dg(r, '회사명'), product: dg(r, '관심 제품'), team: dg(r, '담당 팀'), follow: dg(r, '후속 상태'), n: 1 }; out.push(m[k]); }); return out.sort((a, b) => b.time - a.time); };
+  const dlW = group(dl.filter((r) => inW(asDate_(dg(r, '일시'))))), dlM = group(dl.filter((r) => inM(asDate_(dg(r, '일시')))));
+  const dlTodo = group(dl.filter((r) => String(dg(r, '후속 상태')).trim() === '미연락'));
+  const internalW = d.v.filter((r) => inW(asDate_(dg(r, '일시'))) && INTERNAL_MAIL.test(String(dg(r, '이메일')))).length;
+  // 홈페이지 지표 (_지표원본: 월 요약 + 일별 + 채널·페이지 표)
+  const k = { visW: 0, clkW: 0, visM: '', clkM: '', kwG: '', kwN: '', kwT: '', ch: [], pages: [] };
+  try {
+    const sh = ss_().getSheetByName('_지표원본'); if (sh) {
+      const v = sh.getDataRange().getValues(), h = v[0].map((x) => String(x).trim()), ix = (name, from) => h.indexOf(name, from || 0);
+      const ym = Utilities.formatDate(ref, tz, 'yyyy-MM'), mr = v.find((r) => String(r[0]).trim() === ym || (isDate_(r[0]) && Utilities.formatDate(r[0], tz, 'yyyy-MM') === ym));
+      if (mr) { k.visM = mr[ix('사용자')]; k.clkM = mr[ix('구글 클릭수')]; k.kwG = mr[ix('구글 1페이지 키워드')]; k.kwN = mr[ix('네이버 1페이지 키워드')]; k.kwT = mr[ix('측정 키워드 수')]; }
+      const dU = ix('날짜'), dC = ix('날짜', dU + 1);
+      v.slice(1).forEach((r) => { if (dU >= 0 && inW(asDate_(isDate_(r[dU]) ? Utilities.formatDate(r[dU], tz, 'yyyy-MM-dd') : r[dU]))) k.visW += Number(r[dU + 1]) || 0;
+        if (dC >= 0 && inW(asDate_(isDate_(r[dC]) ? Utilities.formatDate(r[dC], tz, 'yyyy-MM-dd') : r[dC]))) k.clkW += Number(r[dC + 2]) || 0; });
+      const ch = ix('채널'), pg = ix('페이지'), bucket = { '직접 방문': 0, '네이버 검색': 0, '구글 검색': 0, '다른 사이트·기타': 0 };
+      if (ch >= 0) v.slice(1).forEach((r) => { const n = Number(r[ch + 2]) || 0, src = String(r[ch + 1]).toLowerCase(), cn = String(r[ch]); if (!cn) return;
+        if (cn === 'Direct') bucket['직접 방문'] += n; else if (/naver/.test(src)) bucket['네이버 검색'] += n; else if (/google/.test(src) && /Search/.test(cn)) bucket['구글 검색'] += n; else bucket['다른 사이트·기타'] += n; });
+      const tot = Object.keys(bucket).reduce((a, b) => a + bucket[b], 0) || 1; k.ch = Object.keys(bucket).map((x) => ({ name: x, pct: Math.round(bucket[x] * 100 / tot) }));
+      const PN = { '/': '홈', '/index.html': '홈', '/products.html': '제품소개', '/about.html': '회사소개', '/contact.html': '견적문의', '/applications.html': '적용 분야', '/support.html': '자료실' }, pm = {};
+      if (pg >= 0) v.slice(1).forEach((r) => { const u = String(r[pg]).trim(); if (!u) return; const nm = PN[u] || u; pm[nm] = (pm[nm] || 0) + (Number(r[pg + 1]) || 0); });
+      k.pages = Object.keys(pm).map((x) => ({ name: x, n: pm[x] })).sort((a, b) => b.n - a.n).slice(0, 4);
+    }
+  } catch (err) {}
+  // 개선 이력 (지난주 것, 없으면 최근 3건)
+  const im = rows_('개선 이력'), imc = Object.keys(im.c), dateCol = im.c['날짜'] || im.c['일자'] || 1, txtCol = im.c['내용'] || im.c['개선 내용'] || (imc.length > 2 ? 3 : 2);
+  const imp = im.v.map((r) => ({ d: asDate_(isDate_(r[dateCol - 1]) ? Utilities.formatDate(r[dateCol - 1], tz, 'yyyy-MM-dd') : r[dateCol - 1]), t: String(r[txtCol - 1] || '').trim() })).filter((x) => x.d && x.t).sort((a, b) => b.d - a.d);
+  const impW = imp.filter((x) => inW(x.d));
+  return { tz: tz, w: w, today: today, ref: ref, md: md, open: open, newW: newW, newM: newM, onTime: repM.length ? Math.round(onTime * 100 / repM.length) + '%' : '-',
+    dlW: dlW, dlM: dlM, dlTodo: dlTodo, internalW: internalW, k: k, imp: impW.length ? impW : imp.slice(0, 3), impIsWeek: impW.length > 0 };
+}
+function weeklyActions_(D) {
+  const a = [];
+  D.open.forEach((x) => { if (x.due && x.due < D.today && !x.replied) a.push(['회신 기한 초과', x.company + ' (' + x.product + ') — 기한 ' + D.md(x.due) + ', ' + (x.owner || '담당 미지정') + ', ' + x.stage + (x.memo ? ', "' + x.memo.slice(0, 30) + '"' : '')]); });
+  D.open.forEach((x) => { if (!x.owner) a.push(['사내 담당 미지정', x.company + ' (' + x.product + ')' + (x.due ? ' — 기한 ' + D.md(x.due) : '') + ', ' + (x.team || '담당 팀 미지정')]); });
+  if (D.dlTodo.length) a.push(['다운로드 후속 연락', '미연락 ' + D.dlTodo.length + '곳 (' + D.dlTodo.slice(0, 3).map((x) => x.company).join(', ') + (D.dlTodo.length > 3 ? ' 등' : '') + ')']);
+  return a;
+}
+function weeklyHtml_(D, test) {
+  const tz = D.tz, w = D.w, sun = new Date(w.end.getTime() - 864e5), mo = Utilities.formatDate(D.ref, tz, 'M'), wk = Math.ceil((w.mon.getDate() + new Date(w.mon.getFullYear(), w.mon.getMonth(), 1).getDay() - 1) / 7) || 1;
+  const E = esc_, md = D.md, act = weeklyActions_(D), th = 'font-size:11px;color:#475569;background:#f1f5f9;text-align:left;padding:3px 7px;border-bottom:1px solid #cbd5e1', td = 'font-size:11px;padding:3px 7px;border-bottom:1px solid #e2e8f0;vertical-align:top', hl = 'background:#fffbeb;font-weight:bold;';
+  const tag = (t, bg, fg) => '<span style="font-size:10px;padding:1px 6px;border-radius:8px;font-weight:bold;background:' + bg + ';color:' + fg + '">' + E(t) + '</span>';
+  const h2 = (t) => '<div style="font-size:13px;font-weight:bold;color:#1e3a8a;margin:10px 0 5px;padding-bottom:3px;border-bottom:2px solid #1e3a8a">' + t + '</div>';
+  const tbl = (heads, rows) => '<table style="border-collapse:collapse;width:100%"><tr>' + heads.map((x) => '<th style="' + th + '">' + x + '</th>').join('') + '</tr>' + rows.join('') + '</table>';
+  const none = (n) => '<tr><td colspan="' + n + '" style="' + td + ';color:#94a3b8">없음</td></tr>';
+  const kpi = (lb, v, u, m) => '<td style="width:25%;padding:6px 12px;border:1px solid #e2e8f0;background:#fffbeb;vertical-align:top"><div style="font-size:11px;color:#64748b;font-weight:bold">' + lb + '</div><div style="font-size:20px;font-weight:bold;margin-top:1px">' + E(v) + '<span style="font-size:13px">' + u + '</span></div><div style="font-size:10.5px;color:#64748b">' + m + '</div></td>';
+  let h = '<html><head><meta charset="utf-8"></head><body style="margin:0;font-family:\'Malgun Gothic\',\'Noto Sans KR\',sans-serif;color:#0f172a">';
+  if (test) h += '<div style="background:#fef3c7;color:#92400e;font-size:11px;padding:6px 24px">[테스트 발송 — 관리자에게만 보냄]</div>';
+  h += '<div style="background:#1e3a8a;color:#fff;padding:10px 24px 8px"><div style="font-size:19px;font-weight:bold">SMG 홈페이지 주간 보고</div><div style="font-size:11.5px;color:#c7d2fe;margin-top:4px">' + mo + '월 ' + wk + '주차 · ' + md(w.mon) + '(월) ~ ' + md(sun) + '(일) &nbsp;|&nbsp; ' + Utilities.formatDate(new Date(), tz, 'M/d HH:mm') + ' 자동 생성 &nbsp;|&nbsp; 노란색 = 지난주 발생 건</div></div><div style="padding:0 24px">';
+  h += h2('1. 한눈에 보기') + '<table style="border-collapse:collapse;width:100%"><tr>' + kpi('신규 견적·기술 문의', D.newW.length, '건', mo + '월 누계 ' + D.newM + '건') + kpi('자료 다운로드', D.dlW.reduce((a, x) => a + x.n, 0), '건', mo + '월 누계 ' + D.dlM.reduce((a, x) => a + x.n, 0) + '건') +
+    kpi('방문자', D.k.visW, '명', mo + '월 누계 ' + E(D.k.visM) + '명') + kpi('구글 검색 클릭', D.k.clkW, '회', mo + '월 누계 ' + E(D.k.clkM) + '회') + '</tr></table>' +
+    '<div style="font-size:10.5px;color:#64748b;margin-top:4px">진행 중 문의 ' + D.open.length + '건 · 기한 내 회신율 ' + D.onTime + ' (' + mo + '월)</div>';
+  h += h2('2. 조치 필요') + '<div style="border:1.5px solid #fca5a5;background:#fef2f2;padding:8px 14px">' + (act.length ? '<div style="font-size:12.5px;font-weight:bold;color:#b91c1c;margin-bottom:4px">확인·회신이 필요한 건 (' + md(D.today) + ' 기준)</div><ul style="margin:0;padding-left:18px">' + act.map((x) => '<li style="font-size:11px;line-height:1.5"><b>' + E(x[0]) + '</b> ' + E(x[1]) + '</li>').join('') + '</ul>' : '<div style="font-size:12px;color:#067647">조치가 필요한 건 없음</div>') + '</div>';
+  h += h2('3. 지난주 신규 문의') + tbl(['접수일', '회사', '제품', '담당 팀', '상태'], D.newW.length ? D.newW.map((x) => '<tr style="' + hl + '"><td style="' + td + '">' + md(x.time) + '</td><td style="' + td + '">' + E(x.company) + '</td><td style="' + td + '">' + E(String(x.product).slice(0, 40)) + '</td><td style="' + td + '">' + E(x.team) + '</td><td style="' + td + '">' + tag(x.status || '신규', '#dbeafe', '#1d4ed8') + '</td></tr>') : [none(5)]);
+  h += h2('4. 지난주 자료 다운로드') + tbl(['일시', '회사', '관심 제품', '담당 팀', '후속'], D.dlW.length ? D.dlW.map((x) => '<tr style="' + hl + '"><td style="' + td + '">' + md(x.time) + '</td><td style="' + td + '">' + E(x.company) + (x.n > 1 ? ' <span style="color:#64748b;font-weight:normal">(' + x.n + '회)</span>' : '') + '</td><td style="' + td + '">' + E(String(x.product).split(',').length >= 5 ? '전 제품' : x.product) + '</td><td style="' + td + '">' + E(String(x.team).split(',').length >= 4 ? '관리자 확인' : x.team) + '</td><td style="' + td + '">' + E(x.follow) + '</td></tr>') : [none(5)]) +
+    (D.internalW ? '<div style="font-size:10.5px;color:#64748b;margin-top:3px">사내(@sungsil.com) 다운로드 ' + D.internalW + '건은 제외</div>' : '');
+  h += h2('5. 진행 중 문의 (회신 기한 순)') + tbl(['회사', '제품', '담당', '진행', '회신 기한'], D.open.length ? D.open.map((x) => { const over = x.due && x.due < D.today && !x.replied, isNew = x.time && x.time >= w.mon && x.time < w.end;
+    return '<tr' + (isNew ? ' style="' + hl + '"' : '') + '><td style="' + td + '">' + E(x.company) + '</td><td style="' + td + '">' + E(x.product) + '</td><td style="' + td + (x.owner ? '' : ';color:#b45309') + '">' + E(x.owner || '미지정') + '</td><td style="' + td + '">' + tag(x.stage, x.stage === '신규' ? '#dbeafe' : '#fef3c7', x.stage === '신규' ? '#1d4ed8' : '#92400e') + '</td><td style="' + td + '">' + (x.due ? (over ? tag(md(x.due) + ' 초과', '#fee2e2', '#b91c1c') : md(x.due) + (x.replied ? ' (회신 완료)' : '')) : '-') + '</td></tr>'; }) : [none(5)]);
+  h += h2('6. 홈페이지 유입 (최근 28일)') + '<table style="border-collapse:collapse;width:100%"><tr><td style="width:50%;vertical-align:top;padding-right:12px">' + tbl(['유입 경로', '', '비중'], D.k.ch.map((x) => '<tr><td style="' + td + '">' + x.name + '</td><td style="' + td + ';width:40%"><div style="height:8px;background:#3b82f6;width:' + Math.max(2, Math.min(100, x.pct * 2)) + '%"></div></td><td style="' + td + '">' + x.pct + '%</td></tr>')) +
+    '</td><td style="width:50%;vertical-align:top;padding-left:12px">' + tbl(['많이 본 페이지', '조회'], D.k.pages.map((x) => '<tr><td style="' + td + '">' + E(x.name) + '</td><td style="' + td + '">' + x.n + '</td></tr>')) + '</td></tr></table>' +
+    (D.k.kwT ? '<div style="font-size:10.5px;color:#64748b;margin-top:3px">검색 첫 페이지 키워드: 구글 ' + E(D.k.kwG) + '개 · 네이버 ' + E(D.k.kwN) + '개 (' + E(D.k.kwT) + '개 중)</div>' : '');
+  h += h2('7. ' + (D.impIsWeek ? '지난주' : '최근') + ' 홈페이지·시스템 개선') + tbl(['날짜', '내용'], D.imp.length ? D.imp.map((x) => '<tr' + (D.impIsWeek ? ' style="' + hl + '"' : '') + '><td style="' + td + ';width:50px">' + md(x.d) + '</td><td style="' + td + '">' + E(x.t) + '</td></tr>') : [none(2)]);
+  h += '<div style="font-size:10.5px;color:#64748b;margin-top:12px;border-top:1px solid #e2e8f0;padding-top:6px">고객 연락처 등 영업 정보 포함 — 외부 공유 금지 · 실시간 현황: 문의 접수 시트 \'보고\' 탭 · 문의: 부설연구소 박장훈</div></div></body></html>';
+  return { html: h, label: mo + '월 ' + wk + '주차 (' + md(w.mon) + '~' + md(sun) + ')', actions: act.length };
+}
 // 설정 탭 "주간 보고 발송": 테스트(기본) = 관리자 메일에게만 / 발송 = 받는 사람 전원 / 안 함 = 중지
 function weeklyReportMail_() {
   const cfg = cfg_(), mode = String(cfg[WEEKLY_MODE] || '테스트').trim();
@@ -533,22 +622,23 @@ function weeklyReportMail_() {
   const test = mode !== '발송';
   const to = test ? notifyAdmin_() : String(cfg[WEEKLY_CFG] || '').split(/[,;\s]+/).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)).join(',');
   if (!to) return;
-  const ss = ss_(), sh = ss.getSheetByName(WEEKLY_TAB); if (!sh) return;
-  SpreadsheetApp.flush();
-  const tz = Session.getScriptTimeZone(), now = new Date(), mon = new Date(now); mon.setHours(0, 0, 0, 0);
-  mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7) - 7); const sun = new Date(mon); sun.setDate(mon.getDate() + 6);
-  const label = Utilities.formatDate(mon, tz, 'MM-dd') + '~' + Utilities.formatDate(sun, tz, 'MM-dd');
-  const url = 'https://docs.google.com/spreadsheets/d/' + ss.getId() + '/export?format=pdf&gid=' + sh.getSheetId() +
-    '&size=A4&portrait=true&fitw=true&gridlines=false&printtitle=false&sheetnames=false&pagenum=UNDEFINED&fzr=false&top_margin=0.4&bottom_margin=0.4&left_margin=0.4&right_margin=0.4';
-  const res = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
-  if (res.getResponseCode() !== 200) { mail_(notifyAdmin_(), '[주간 보고] PDF 생성 실패 ' + label, 'PDF 내보내기 응답 ' + res.getResponseCode() + '. Apps Script에서 weeklyReportMail_를 한 번 실행해 권한을 승인해 주세요.'); return; }
-  const v = sh.getRange('B6:G6').getDisplayValues()[0];
-  const body = [(test ? '[테스트 발송 — 관리자에게만 보냄. 설정 탭 "주간 보고 발송"을 "발송"으로 바꾸면 받는 사람 전원에게 나감]\n\n' : '') + 'SMG 홈페이지 ' + Utilities.formatDate(now, tz, 'M') + '월 보고 (지난주 ' + label + ' 내용은 노란색으로 강조)를 PDF로 첨부합니다.', '',
-    '■ 지난주 요약', ' - 새 문의 ' + v[0] + '건 · 회신 완료 ' + v[1] + '건 · 자료 다운로드 ' + v[2] + '건', ' - 방문자(일별 합) ' + v[3] + '명 · 구글 검색 클릭 ' + v[4] + '회 · 현재 진행 중 ' + v[5] + '건', '',
-    '▶ 실시간 보고 탭: ' + ss.getUrl() + '#gid=' + sh.getSheetId(), '※ 고객 정보가 포함되어 있어 외부 공유는 삼가 주세요.'].join('\n');
-  let name = 'SMG 홈페이지 문의'; try { name = String(cfg_()[CFG.sender] || '').trim() || name; } catch (err) {}
-  MailApp.sendEmail({ to: to, subject: (test ? '[테스트] ' : '') + '[주간 보고] SMG 홈페이지 ' + label, body: body, name: name,
-    attachments: [res.getBlob().setName('SMG_홈페이지_주간보고_' + Utilities.formatDate(mon, tz, 'yyMMdd') + '.pdf')] });
+  const now = new Date(), D = weeklyData_(now), R = weeklyHtml_(D, test), tz = D.tz;
+  let pdf;
+  try { pdf = Utilities.newBlob(R.html, 'text/html', 'report.html').getAs('application/pdf').setName('SMG_홈페이지_주간보고_' + Utilities.formatDate(D.w.mon, tz, 'yyMMdd') + '.pdf'); }
+  catch (err) { mail_(notifyAdmin_(), '[주간 보고] PDF 생성 실패 ' + R.label, String(err)); return; }
+  const nNew = D.newW.length, nDl = D.dlW.reduce((a, x) => a + x.n, 0), sh = ss_().getSheetByName(WEEKLY_TAB);
+  const link = ss_().getUrl() + (sh ? '#gid=' + sh.getSheetId() : '');
+  const lines = ['SMG 홈페이지 ' + R.label + ' 주간 보고를 PDF로 첨부합니다.', '',
+    '· 신규 문의 ' + nNew + '건 · 자료 다운로드 ' + nDl + '건 · 방문자 ' + D.k.visW + '명',
+    '· 조치 필요 ' + R.actions + '건 (PDF 2번 항목 참고)', '', '실시간 현황(보고 탭): ' + link, '※ 고객 정보 포함 — 외부 공유 금지'];
+  const htmlBody = (test ? '<p style="color:#92400e;font-size:12px">[테스트 발송 — 관리자에게만 보냄. 설정 탭 "주간 보고 발송"을 "발송"으로 바꾸면 받는 사람 전원에게 나감]</p>' : '') +
+    '<div style="font-family:\'Malgun Gothic\',sans-serif;font-size:14px;line-height:1.7">SMG 홈페이지 <b>' + esc_(R.label) + '</b> 주간 보고를 PDF로 첨부합니다.<br><br>' +
+    '· 신규 문의 <b>' + nNew + '</b>건 · 자료 다운로드 <b>' + nDl + '</b>건 · 방문자 <b>' + D.k.visW + '</b>명<br>' +
+    '· 조치 필요 <b style="color:#b91c1c">' + R.actions + '</b>건 (PDF 2번 항목 참고)<br><br>' +
+    '<a href="' + link + '">실시간 현황 보기 (보고 탭)</a><br><span style="color:#64748b;font-size:12px">※ 고객 정보 포함 — 외부 공유 금지</span></div>';
+  let name = 'SMG 홈페이지 문의'; try { name = String(cfg[CFG.sender] || '').trim() || name; } catch (err) {}
+  MailApp.sendEmail({ to: to, subject: (test ? '[테스트] ' : '') + '[SMG 홈페이지 주간 보고] ' + R.label + ' · 신규 문의 ' + nNew + ' · 다운로드 ' + nDl + ' · 조치 필요 ' + R.actions,
+    body: (test ? '[테스트 발송 — 관리자에게만 보냄]\n\n' : '') + lines.join('\n'), htmlBody: htmlBody, name: name, attachments: [pdf] });
 }
 /** 필요할 때 실행: 주간 보고 PDF 메일을 지금 바로 발송 (처음 실행 시 드라이브 권한 승인) */
 function 주간보고발송() { weeklyReportMail_(); }
