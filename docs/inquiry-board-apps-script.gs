@@ -523,6 +523,35 @@ function nudgeMail_() {
   Object.keys(teams).forEach((t) => { if (mails[t]) mail_(mails[t], '[업데이트 확인 요청] ' + t + ' ' + teams[t].length + '건', nudgeBody_(teams[t])); });
   mail_(notifyAdmin_(), '[업데이트 확인 요청] 전체 ' + items.length + '건', nudgeBody_(items));
 }
+// ── 주간 보고 (월요일 아침): '보고' 탭을 PDF로 첨부해 설정 탭 "주간 보고 받는 사람"에게 발송 ──
+// PDF 내보내기에 드라이브 읽기 권한이 필요함 (처음 1회 승인): DriveApp.getFileById
+const WEEKLY_TAB = '보고', WEEKLY_CFG = '주간 보고 받는 사람', WEEKLY_MODE = '주간 보고 발송', WEEKLY_HOUR = '주간 보고 시각(시)';
+// 설정 탭 "주간 보고 발송": 테스트(기본) = 관리자 메일에게만 / 발송 = 받는 사람 전원 / 안 함 = 중지
+function weeklyReportMail_() {
+  const cfg = cfg_(), mode = String(cfg[WEEKLY_MODE] || '테스트').trim();
+  if (/^(안 ?함|아니오|no|off|중지)$/i.test(mode)) return;
+  const test = mode !== '발송';
+  const to = test ? notifyAdmin_() : String(cfg[WEEKLY_CFG] || '').split(/[,;\s]+/).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)).join(',');
+  if (!to) return;
+  const ss = ss_(), sh = ss.getSheetByName(WEEKLY_TAB); if (!sh) return;
+  SpreadsheetApp.flush();
+  const tz = Session.getScriptTimeZone(), now = new Date(), mon = new Date(now); mon.setHours(0, 0, 0, 0);
+  mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7) - 7); const sun = new Date(mon); sun.setDate(mon.getDate() + 6);
+  const label = Utilities.formatDate(mon, tz, 'MM-dd') + '~' + Utilities.formatDate(sun, tz, 'MM-dd');
+  const url = 'https://docs.google.com/spreadsheets/d/' + ss.getId() + '/export?format=pdf&gid=' + sh.getSheetId() +
+    '&size=A4&portrait=true&fitw=true&gridlines=false&printtitle=false&sheetnames=false&pagenum=UNDEFINED&fzr=false&top_margin=0.4&bottom_margin=0.4&left_margin=0.4&right_margin=0.4';
+  const res = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) { mail_(notifyAdmin_(), '[주간 보고] PDF 생성 실패 ' + label, 'PDF 내보내기 응답 ' + res.getResponseCode() + '. Apps Script에서 weeklyReportMail_를 한 번 실행해 권한을 승인해 주세요.'); return; }
+  const v = sh.getRange('B6:G6').getDisplayValues()[0];
+  const body = [(test ? '[테스트 발송 — 관리자에게만 보냄. 설정 탭 "주간 보고 발송"을 "발송"으로 바꾸면 받는 사람 전원에게 나감]\n\n' : '') + 'SMG 홈페이지 ' + Utilities.formatDate(now, tz, 'M') + '월 보고 (지난주 ' + label + ' 내용은 노란색으로 강조)를 PDF로 첨부합니다.', '',
+    '■ 지난주 요약', ' - 새 문의 ' + v[0] + '건 · 회신 완료 ' + v[1] + '건 · 자료 다운로드 ' + v[2] + '건', ' - 방문자(일별 합) ' + v[3] + '명 · 구글 검색 클릭 ' + v[4] + '회 · 현재 진행 중 ' + v[5] + '건', '',
+    '▶ 실시간 보고 탭: ' + ss.getUrl() + '#gid=' + sh.getSheetId(), '※ 고객 정보가 포함되어 있어 외부 공유는 삼가 주세요.'].join('\n');
+  let name = 'SMG 홈페이지 문의'; try { name = String(cfg_()[CFG.sender] || '').trim() || name; } catch (err) {}
+  MailApp.sendEmail({ to: to, subject: (test ? '[테스트] ' : '') + '[주간 보고] SMG 홈페이지 ' + label, body: body, name: name,
+    attachments: [res.getBlob().setName('SMG_홈페이지_주간보고_' + Utilities.formatDate(mon, tz, 'yyMMdd') + '.pdf')] });
+}
+/** 필요할 때 실행: 주간 보고 PDF 메일을 지금 바로 발송 (처음 실행 시 드라이브 권한 승인) */
+function 주간보고발송() { weeklyReportMail_(); }
 function dailyReminder() {
   const day = new Date().getDay(); if (day === 0 || day === 6) return; // 주말 제외
   if (day === 1) { try { downloadFollowupMail_(); } catch (err) {} }
@@ -625,6 +654,10 @@ function hourlyJob() {
   try { reassignWatch_(); } catch (err) {}
   try { sortClients_(); } catch (err) {}
   try { sortInquiries_(); } catch (err) {}
+  try { // 주간 보고: 월요일 설정 시각(기본 8시) 이후 첫 정시에 1번
+    const wn = new Date(), wd = Utilities.formatDate(wn, Session.getScriptTimeZone(), 'yyyy-MM-dd'), wp = PropertiesService.getScriptProperties();
+    if (wn.getDay() === 1 && wn.getHours() >= cfgNum_(WEEKLY_HOUR, 8, 0, 23) && wp.getProperty('LAST_WEEKLY') !== wd) { wp.setProperty('LAST_WEEKLY', wd); weeklyReportMail_(); }
+  } catch (err) {}
   const now = new Date(), p = PropertiesService.getScriptProperties(), today = Utilities.formatDate(now, Session.getScriptTimeZone(), 'yyyy-MM-dd');
   const h = now.getHours(), rh = cfgNum_(CFG.remind, REMIND_HOUR, 0, 23);
   if (h >= rh && h <= rh + 2 && p.getProperty('LAST_DAILY') !== today) { p.setProperty('LAST_DAILY', today); dailyReminder(); }
