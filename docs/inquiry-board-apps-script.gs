@@ -597,7 +597,7 @@ function htmlToPdf_(html, name) {
     const body = '--' + bd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + bd + '\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n' + html + '\r\n--' + bd + '--';
     const res = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', { method: 'post', contentType: 'multipart/related; boundary=' + bd,
       payload: Utilities.newBlob(body).getBytes(), headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
-    if (res.getResponseCode() !== 200) throw new Error('문서 변환 응답 ' + res.getResponseCode());
+    if (res.getResponseCode() !== 200) throw new Error('문서 변환 응답 ' + res.getResponseCode() + ' ' + res.getContentText().slice(0, 600));
     id = JSON.parse(res.getContentText()).id;
     try { const doc = DocumentApp.openById(id), b = doc.getBody(); b.setPageWidth(595.3).setPageHeight(841.9).setMarginTop(22).setMarginBottom(22).setMarginLeft(24).setMarginRight(24); doc.saveAndClose(); } catch (err) {}
     const pdf = DriveApp.getFileById(id).getAs('application/pdf').setName(name);
