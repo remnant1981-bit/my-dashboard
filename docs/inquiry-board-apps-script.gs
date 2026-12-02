@@ -350,7 +350,7 @@ function onEdit(e) {
   if (!multi && head === H.owner) stampAck_(sh, c, r, o);
   if (!multi && head === FIELDS.category && String(e.value || '') !== String(e.oldValue || '') && o[FIELDS.status] !== '완료') e.range.setNote(REASSIGN_NOTE + ' (' + (e.oldValue || '없음') + ' → ' + (e.value || '없음') + ')');
   if (!multi && e.value && head === H.stage && NA_STAGE.test(e.value)) { closeNA_(sh, c, r, o, who); return; }
-  if (!multi && e.value && (head === H.replied || head === H.stage)) autoReplied_(sh, c, r, o, who, head === H.stage && repliedStages_().indexOf(e.value) >= 0);
+  if (!multi && e.value && (head === H.replied || head === H.stage)) autoReplied_(sh, c, r, o, who, head === H.stage && repliedStages_().indexOf(e.value) >= 0, head === H.stage);
   if (c[H.updated] && e.range.getColumn() !== c[H.updated]) sh.getRange(r, c[H.updated], e.range.getNumRows(), 1).setValue(new Date());
 }
 
@@ -362,10 +362,19 @@ function closeNA_(sh, c, r, o, who) {
   if (o[FIELDS.status] !== '완료') { sh.getRange(r, c[FIELDS.status]).setValue('완료'); log_(SHEET, sh.getRange(r, c[FIELDS.status]).getA1Notation(), o[FIELDS.company], FIELDS.status, o[FIELDS.status], '완료', who, '자동 (해당 없음)'); }
   ss_().toast('해당 없음으로 처리했습니다 (상태 완료, 알림·지표 제외).', '진행 처리', 6);
 }
-function autoReplied_(sh, c, r, o, who, fillReply) {
+const FINAL_STAGES = /^(수주|실주)/; // 이 단계를 고르면 상태 자동 완료
+function autoReplied_(sh, c, r, o, who, fillReply, stageEdit) {
   const done = [];
+  // 진행 단계를 고르면 처리 메모에 "MM-dd 단계" 한 줄 자동 추가 (직접 쓴 메모는 유지, 같은 날 같은 단계는 중복 안 함)
+  if (stageEdit && c[H.memo] && o[H.stage]) {
+    const tag = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'MM-dd') + ' ' + o[H.stage], memo = String(o[H.memo] || '');
+    if (memo.indexOf(tag) < 0) { o[H.memo] = memo ? memo + '\n' + tag : tag; sh.getRange(r, c[H.memo]).setValue(o[H.memo]); done.push('처리 메모 기록'); }
+  }
   if (fillReply && c[H.replied] && !o[H.replied]) { const d = new Date(); d.setHours(0, 0, 0, 0); sh.getRange(r, c[H.replied]).setValue(d); log_(SHEET, sh.getRange(r, c[H.replied]).getA1Notation(), o[FIELDS.company], H.replied, '', fmtD_(d), who, '자동 (진행 단계: ' + o[H.stage] + ')'); done.push('회신일 오늘'); }
-  if (o[FIELDS.status] === '신규' && o[H.owner]) { sh.getRange(r, c[FIELDS.status]).setValue('처리중'); log_(SHEET, sh.getRange(r, c[FIELDS.status]).getA1Notation(), o[FIELDS.company], FIELDS.status, '신규', '처리중', who, '자동 (진행 단계·회신)'); done.push('상태 처리중'); }
+  if (fillReply && c[H.replied] && !o[H.replied]) o[H.replied] = new Date();
+  if (stageEdit && FINAL_STAGES.test(String(o[H.stage])) && o[H.owner] && o[FIELDS.status] !== '완료') {
+    sh.getRange(r, c[FIELDS.status]).setValue('완료'); log_(SHEET, sh.getRange(r, c[FIELDS.status]).getA1Notation(), o[FIELDS.company], FIELDS.status, o[FIELDS.status], '완료', who, '자동 (진행 단계: ' + o[H.stage] + ')'); done.push('상태 완료');
+  } else if (o[FIELDS.status] === '신규' && o[H.owner]) { sh.getRange(r, c[FIELDS.status]).setValue('처리중'); log_(SHEET, sh.getRange(r, c[FIELDS.status]).getA1Notation(), o[FIELDS.company], FIELDS.status, '신규', '처리중', who, '자동 (진행 단계·회신)'); done.push('상태 처리중'); }
   if (done.length) ss_().toast(done.join(' · ') + ' 으로 자동 변경했습니다.' + (fillReply ? ' 회신일이 다르면 직접 고쳐 주세요.' : ''), '진행 처리', 6);
   else if (!o[H.owner] && o[FIELDS.status] === '신규') ss_().toast('"사내 담당"을 입력하면 상태가 처리중으로 바뀝니다.', '진행 처리', 6);
 }
