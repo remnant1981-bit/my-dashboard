@@ -435,7 +435,9 @@ function newInquiryMail_(sh, c, r, reassign) {
   const body = [reassign ? '제품 분류가 바뀌어 담당 팀이 재배정된 문의입니다. (' + reassign + ')' : '홈페이지 견적·기술 문의가 접수되었습니다.', '',
     '담당 팀: ' + (team || '(미지정 — 설정 탭 제품 분류 표 확인)'), '회신 기한: ' + fmtD_(o[H.due]),
     '회사명: ' + (o[FIELDS.company] || ''), '고객 담당자: ' + (o[FIELDS.name] || '') + (o[FIELDS.title] ? ' ' + o[FIELDS.title] : ''),
-    '제품 분류: ' + (o[FIELDS.category] || ''), '관심제품: ' + (o[FIELDS.product] || ''), '', '내용:', String(o[FIELDS.message] || '').slice(0, 1500), '',
+    '연락처: ' + (o[FIELDS.phone] || '(미기재)'), '이메일: ' + (o[FIELDS.email] || '(미기재)'),
+    '유형: ' + (o[FIELDS.type] || ''), '제품 분류: ' + (o[FIELDS.category] || ''), '관심제품: ' + (o[FIELDS.product] || ''),
+    ...(o[FIELDS.items] ? ['견적품목: ' + o[FIELDS.items]] : []), ...(o[FIELDS.qty] ? ['수량/납기: ' + o[FIELDS.qty]] : []), '', '내용:', String(o[FIELDS.message] || '').slice(0, 1500), '',
     '▶ 담당자는 시트 "사내 담당"에 이름을 넣어 주세요 (접수 확인 시각 자동 기록)', '▶ 현황 탭에서 회사명을 누르면 해당 행으로 이동합니다', boardLink_()].join('\n');
   mail_(to, (reassign ? '[담당 재배정] ' : '[견적 문의] ') + (o[FIELDS.company] || '') + ' — ' + (team || '담당 팀 미지정') + ' · 회신 기한 ' + fmtD_(o[H.due]), body);
 }
