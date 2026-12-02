@@ -349,8 +349,11 @@ function onEdit(e) {
   log_(name, e.range.getA1Notation(), o[FIELDS.company], multi ? '(여러 칸)' : head, multi ? '' : e.oldValue, multi ? '' : e.value, who, '시트 직접 수정');
   if (!multi && head === H.owner) stampAck_(sh, c, r, o);
   if (!multi && head === FIELDS.category && String(e.value || '') !== String(e.oldValue || '') && o[FIELDS.status] !== '완료') e.range.setNote(REASSIGN_NOTE + ' (' + (e.oldValue || '없음') + ' → ' + (e.value || '없음') + ')');
-  if (!multi && e.value && head === H.stage && NA_STAGE.test(e.value)) { closeNA_(sh, c, r, o, who); return; }
-  if (!multi && e.value && (head === H.replied || head === H.stage)) autoReplied_(sh, c, r, o, who, head === H.stage && repliedStages_().indexOf(e.value) >= 0);
+  const repBefore = head === H.replied ? '' : o[H.replied];
+  const histHook = () => { if (multi || HIST_FIELDS.indexOf(head) < 0) return; try { const o2 = rowObj_(sh, c, r); histAdd_(o2, head === H.memo ? String(e.value || '') : '', userName_(who), '문의 탭 직접', !repBefore && o2[H.replied] ? o2[H.replied] : ''); } catch (err) {} };
+  if (!multi && e.value && head === H.stage && NA_STAGE.test(e.value)) { closeNA_(sh, c, r, o, who); histHook(); return; }
+  if (!multi && e.value && (head === H.replied || head === H.stage)) autoReplied_(sh, c, r, o, who, head === H.stage && repliedStages_().indexOf(e.value) >= 0, head === H.stage);
+  histHook();
   if (c[H.updated] && e.range.getColumn() !== c[H.updated]) sh.getRange(r, c[H.updated], e.range.getNumRows(), 1).setValue(new Date());
 }
 
@@ -362,10 +365,14 @@ function closeNA_(sh, c, r, o, who) {
   if (o[FIELDS.status] !== '완료') { sh.getRange(r, c[FIELDS.status]).setValue('완료'); log_(SHEET, sh.getRange(r, c[FIELDS.status]).getA1Notation(), o[FIELDS.company], FIELDS.status, o[FIELDS.status], '완료', who, '자동 (해당 없음)'); }
   ss_().toast('해당 없음으로 처리했습니다 (상태 완료, 알림·지표 제외).', '진행 처리', 6);
 }
-function autoReplied_(sh, c, r, o, who, fillReply) {
+const FINAL_STAGES = /^(수주|실주)/; // 이 단계를 고르면 상태 자동 완료
+function autoReplied_(sh, c, r, o, who, fillReply, stageEdit) {
   const done = [];
   if (fillReply && c[H.replied] && !o[H.replied]) { const d = new Date(); d.setHours(0, 0, 0, 0); sh.getRange(r, c[H.replied]).setValue(d); log_(SHEET, sh.getRange(r, c[H.replied]).getA1Notation(), o[FIELDS.company], H.replied, '', fmtD_(d), who, '자동 (진행 단계: ' + o[H.stage] + ')'); done.push('회신일 오늘'); }
-  if (o[FIELDS.status] === '신규' && o[H.owner]) { sh.getRange(r, c[FIELDS.status]).setValue('처리중'); log_(SHEET, sh.getRange(r, c[FIELDS.status]).getA1Notation(), o[FIELDS.company], FIELDS.status, '신규', '처리중', who, '자동 (진행 단계·회신)'); done.push('상태 처리중'); }
+  if (fillReply && c[H.replied] && !o[H.replied]) o[H.replied] = new Date();
+  if (stageEdit && FINAL_STAGES.test(String(o[H.stage])) && o[H.owner] && o[FIELDS.status] !== '완료') {
+    sh.getRange(r, c[FIELDS.status]).setValue('완료'); log_(SHEET, sh.getRange(r, c[FIELDS.status]).getA1Notation(), o[FIELDS.company], FIELDS.status, o[FIELDS.status], '완료', who, '자동 (진행 단계: ' + o[H.stage] + ')'); done.push('상태 완료');
+  } else if (o[FIELDS.status] === '신규' && o[H.owner]) { sh.getRange(r, c[FIELDS.status]).setValue('처리중'); log_(SHEET, sh.getRange(r, c[FIELDS.status]).getA1Notation(), o[FIELDS.company], FIELDS.status, '신규', '처리중', who, '자동 (진행 단계·회신)'); done.push('상태 처리중'); }
   if (done.length) ss_().toast(done.join(' · ') + ' 으로 자동 변경했습니다.' + (fillReply ? ' 회신일이 다르면 직접 고쳐 주세요.' : ''), '진행 처리', 6);
   else if (!o[H.owner] && o[FIELDS.status] === '신규') ss_().toast('"사내 담당"을 입력하면 상태가 처리중으로 바뀝니다.', '진행 처리', 6);
 }
@@ -597,7 +604,7 @@ function htmlToPdf_(html, name) {
     const body = '--' + bd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + bd + '\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n' + html + '\r\n--' + bd + '--';
     const res = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', { method: 'post', contentType: 'multipart/related; boundary=' + bd,
       payload: Utilities.newBlob(body).getBytes(), headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
-    if (res.getResponseCode() !== 200) throw new Error('문서 변환 응답 ' + res.getResponseCode());
+    if (res.getResponseCode() !== 200) throw new Error('문서 변환 응답 ' + res.getResponseCode() + ' ' + res.getContentText().slice(0, 600));
     id = JSON.parse(res.getContentText()).id;
     try { const doc = DocumentApp.openById(id), b = doc.getBody(); b.setPageWidth(595.3).setPageHeight(841.9).setMarginTop(22).setMarginBottom(22).setMarginLeft(24).setMarginRight(24); doc.saveAndClose(); } catch (err) {}
     const pdf = DriveApp.getFileById(id).getAs('application/pdf').setName(name);
@@ -666,10 +673,14 @@ function weeklyReportMail_() {
 }
 /** 필요할 때 실행: 주간 보고 PDF 메일을 지금 바로 발송 (처음 실행 시 드라이브 권한 승인) */
 function 주간보고발송() { weeklyReportMail_(); }
+// 설정 탭 "아침 알림 메일"·"업데이트 확인 요청 메일"에 아니오/중지를 적으면 해당 메일만 멈춤 (비어 있으면 발송)
+function mailOff_(key) { return /^(아니오|아니요|no|off|중지|일시 ?중지|미사용|x)/i.test(String(cfg_()[key] || '').trim()); }
+const CFG_MORNING = '아침 알림 메일', CFG_NUDGE = '업데이트 확인 요청 메일';
 function dailyReminder() {
   const day = new Date().getDay(); if (day === 0 || day === 6) return; // 주말 제외
   if (day === 1) { try { downloadFollowupMail_(); } catch (err) {} }
-  try { nudgeMail_(); } catch (err) {}
+  if (!mailOff_(CFG_NUDGE)) { try { nudgeMail_(); } catch (err) {} }
+  if (mailOff_(CFG_MORNING)) return;
   const items = remindItems_(); if (!items.length) return;
   const mails = teamMails_(), teams = {};
   items.forEach((x) => teamsOf_(x.team).forEach((t) => { (teams[t] = teams[t] || []).push(x); })); // 공동 담당(예: 영업1팀, 부설연구소)은 각 팀에 모두
@@ -781,3 +792,186 @@ function installTriggers() {
   ScriptApp.getProjectTriggers().filter((t) => ['dailyReminder', 'overdueWatch', 'hourlyJob'].indexOf(t.getHandlerFunction()) >= 0).forEach((t) => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('hourlyJob').timeBased().everyHours(1).create();
 }
+
+// ── 문의 상세 창: 시트 메뉴 "📋 문의 관리 → 문의 상세 열기" (문의·현황 탭에서 행을 선택하고 열면 그 건이 바로 열림) ──
+// 입력·저장 → 진행 이력 탭에 한 줄 기록 + 문의 탭 해당 행 최신 값 갱신. 문의 탭에서 직접 고쳐도 진행 이력에 기록
+const HIST_SHEET = '진행 이력', HIST_LABELS = ['일시', '문의 키', '회사명', '사내 담당', '진행 단계', '다음 조치일', '회신일', '내용', '입력자', '경로'];
+const HIST_FIELDS = [H.owner, H.stage, H.next, H.memo, H.replied];
+function histSheet_() { let sh = ss_().getSheetByName(HIST_SHEET); if (!sh) { sh = ss_().insertSheet(HIST_SHEET); header_(sh, HIST_LABELS, '#f59e0b'); sh.getRange('A:J').setNumberFormat('@'); } return sh; }
+function inqKey_(v) { return isDate_(v) ? Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm') : String(v || '').trim().slice(0, 16); }
+function dtxt_(v, f) { const d = asDate_(v); return d ? Utilities.formatDate(d, Session.getScriptTimeZone(), f || 'yyyy-MM-dd') : String(v || ''); }
+function userName_(email) { // 권한 관리 탭 구글 계정 → 이름
+  if (!email) return '';
+  try { const sh = ss_().getSheetByName(ACL_SHEET), c = cols_(sh); const hit = sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), sh.getLastColumn()).getValues().find((r) => String(r[c['구글 계정'] - 1]).toLowerCase() === email.toLowerCase()); if (hit && hit[c['이름'] - 1]) return String(hit[c['이름'] - 1]); } catch (err) {}
+  return email.split('@')[0];
+}
+// 문의 행 o(머리글→값)의 현재 상태를 진행 이력에 한 줄 기록
+function histAdd_(o, memo, by, via, replied) {
+  histSheet_().appendRow([Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'), inqKey_(o[FIELDS.time]), String(o[FIELDS.company] || ''),
+    String(o[H.owner] || ''), String(o[H.stage] || ''), o[H.next] ? dtxt_(o[H.next]) : '', replied ? dtxt_(replied) : '', memo || '', by || '', via]);
+}
+function onOpen() { try { SpreadsheetApp.getUi().createMenu('📋 문의 관리').addItem('문의 상세 열기 (선택한 행)', '문의상세열기').addToUi(); } catch (err) {} }
+function 문의상세열기() {
+  let key = '';
+  try {
+    const sh = SpreadsheetApp.getActiveSheet(), r = sh.getActiveRange().getRow(), nm = sh.getName();
+    if (nm === SHEET && r > 1) { const c = cols_(sh); key = inqKey_(sh.getRange(r, c[FIELDS.time]).getValue()); }
+    else if (nm === '현황' && r >= 11 && r <= 18) { const row = Number(sh.getRange(r, 24).getValue()); if (row > 1) { const q = sheet_(), c = cols_(q); key = inqKey_(q.getRange(row, c[FIELDS.time]).getValue()); } } // 현황 X열 = 문의 행 번호
+  } catch (err) {}
+  const html = HtmlService.createHtmlOutput(DETAIL_HTML.replace("'__INIT__'", JSON.stringify(key || '__INIT__'))).setWidth(1100).setHeight(720);
+  SpreadsheetApp.getUi().showModalDialog(html, '문의 상세');
+}
+function detailRows_() { const sh = sheet_(), c = cols_(sh), n = sh.getLastRow(); return { sh: sh, c: c, v: n < 2 ? [] : sh.getRange(2, 1, n - 1, sh.getLastColumn()).getValues() }; }
+function inqView_(c, r) {
+  const g = (h) => (c[h] ? r[c[h] - 1] : ''), today = new Date(); today.setHours(0, 0, 0, 0);
+  const due = asDate_(g(H.due)), st = String(g(FIELDS.status) || ''), stage = String(g(H.stage) || ''), na = NA_STAGE.test(stage), rep = g(H.replied);
+  return { key: inqKey_(g(FIELDS.time)), company: String(g(FIELDS.company) || ''), status: st, stage: stage, owner: String(g(H.owner) || ''), team: String(g(H.team) || ''),
+    category: String(g(FIELDS.category) || ''), product: String(g(FIELDS.category) || catName_(g(FIELDS.product)) || ''), due: due ? dtxt_(due, 'MM-dd') : '',
+    over: !!(due && due < today && !rep && st !== '완료' && !na), open: st !== '완료' && !na };
+}
+function detailInit() {
+  const d = detailRows_(), list = d.v.filter((r) => String(r[d.c[FIELDS.company] - 1] || '').trim() && r[d.c[FIELDS.time] - 1]).map((r) => inqView_(d.c, r));
+  let owners = [], stages = [];
+  try { const s = ss_().getSheetByName(SET_SHEET); owners = s.getRange('A2:A30').getValues().map((x) => String(x[0]).trim()).filter(Boolean); stages = s.getRange('T2:T15').getValues().map((x) => String(x[0]).trim()).filter(Boolean); } catch (err) {}
+  return { list: list, owners: owners, stages: stages };
+}
+function detailGet(key) {
+  const d = detailRows_(), r = d.v.find((x) => inqKey_(x[d.c[FIELDS.time] - 1]) === key); if (!r) throw new Error('문의를 찾을 수 없습니다. 창을 닫고 다시 열어 주세요.');
+  const g = (h) => (d.c[h] ? r[d.c[h] - 1] : ''), inq = inqView_(d.c, r);
+  Object.assign(inq, { name: String(g(FIELDS.name) || ''), title: String(g(FIELDS.title) || ''), phone: String(g(FIELDS.phone) || ''), email: String(g(FIELDS.email) || ''),
+    qty: String(g(FIELDS.qty) || ''), type: String(g(FIELDS.type) || ''), product: String(catName_(g(FIELDS.product)) || g(FIELDS.items) || ''),
+    message: String(g(FIELDS.message) || ''), time: dtxt_(g(FIELDS.time), 'yyyy-MM-dd HH:mm'), due: g(H.due) ? dtxt_(g(H.due), 'MM-dd(E)') : '',
+    replied: g(H.replied) ? dtxt_(g(H.replied), 'MM-dd') : '', next: g(H.next) ? dtxt_(g(H.next), 'MM-dd(E)') : '', nextIso: g(H.next) ? dtxt_(g(H.next)) : '' });
+  const hs = histSheet_(), hv = hs.getLastRow() < 2 ? [] : hs.getRange(2, 1, hs.getLastRow() - 1, HIST_LABELS.length).getValues();
+  const hist = hv.filter((x) => inqKey_(x[1]) === key).map((x) => ({ at: dtxt_(x[0], 'yyyy-MM-dd HH:mm'), owner: String(x[3] || ''), stage: String(x[4] || ''),
+    next: x[5] ? dtxt_(x[5], 'MM-dd') : '', replied: x[6] ? dtxt_(x[6], 'MM-dd') : '', memo: String(x[7] || ''), by: String(x[8] || ''), via: String(x[9] || '') })).reverse();
+  return { inq: inq, hist: hist };
+}
+function detailSave(p) {
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    const d = detailRows_(), i = d.v.findIndex((x) => inqKey_(x[d.c[FIELDS.time] - 1]) === p.key);
+    if (i < 0) throw new Error('문의를 찾을 수 없습니다. 창을 닫고 다시 열어 주세요.');
+    const sh = d.sh, c = d.c, r = i + 2, o = rowObj_(sh, c, r), who = (Session.getActiveUser().getEmail() || ''), by = userName_(who), done = [];
+    const repBefore = o[H.replied];
+    const set = (h, val, label) => { if (!c[h]) return; const before = o[h]; sh.getRange(r, c[h]).setValue(val); o[h] = val; log_(SHEET, sh.getRange(r, c[h]).getA1Notation(), o[FIELDS.company], h, before instanceof Date ? fmtD_(before) : before, val instanceof Date ? fmtD_(val) : val, who, '문의 상세'); done.push(label); };
+    const ownerCh = p.owner !== String(o[H.owner] || ''), stageCh = p.stage !== String(o[H.stage] || '');
+    if (ownerCh) { set(H.owner, p.owner, '사내 담당'); stampAck_(sh, c, r, o); }
+    if (stageCh) set(H.stage, p.stage, '진행 단계');
+    const nextOld = o[H.next] ? dtxt_(o[H.next]) : '';
+    if ((p.next || '') !== nextOld) { const ps = String(p.next || '').split('-'); set(H.next, p.next ? new Date(+ps[0], +ps[1] - 1, +ps[2]) : '', '다음 조치일'); }
+    if (p.memo) set(H.memo, p.memo, '처리 메모');
+    if (stageCh && NA_STAGE.test(p.stage)) closeNA_(sh, c, r, o, who);
+    else if (stageCh || ownerCh) autoReplied_(sh, c, r, o, who, stageCh && repliedStages_().indexOf(p.stage) >= 0, stageCh);
+    const o2 = rowObj_(sh, c, r);
+    if (c[H.updated]) sh.getRange(r, c[H.updated]).setValue(new Date());
+    histAdd_(o2, p.memo, by, '문의 상세', !repBefore && o2[H.replied] ? o2[H.replied] : '');
+    SpreadsheetApp.flush();
+    return { msg: '저장했습니다 (' + (done.join('·') || '메모') + ')', list: detailInit().list, detail: detailGet(p.key) };
+  } finally { lock.releaseLock(); }
+}
+
+// 문의 상세 창 화면 (HTML). 수정 시 저장소 docs/inquiry-board-apps-script.gs 에서
+const DETAIL_HTML = String.raw`<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><base target="_top">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#0f172a;--sub:#64748b;--line:#e5e7eb;--brand:#1e3a8a;--accent:#f59e0b;--red:#dc2626;--green:#059669;--blue:#2563eb}
+*{box-sizing:border-box}body{margin:0;font-family:'Pretendard','Noto Sans KR','Malgun Gothic',sans-serif;color:var(--ink);background:var(--bg);font-size:13px}
+.app{display:grid;grid-template-columns:270px 1fr;height:100vh}
+.side{border-right:1px solid var(--line);background:#fff;display:flex;flex-direction:column;min-height:0}
+.side h1{font-size:14px;margin:0;padding:14px 14px 8px;color:var(--brand)}
+.search{margin:0 12px 8px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;font:inherit}
+.chips{display:flex;gap:6px;padding:0 12px 8px}.chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:3px 10px;cursor:pointer;font:inherit;font-size:12px;color:var(--sub)}
+.chip.on{background:var(--brand);border-color:var(--brand);color:#fff}
+.list{overflow:auto;flex:1;padding:0 8px 8px}
+.item{padding:9px 10px;border-radius:8px;cursor:pointer;margin-bottom:2px;border:1px solid transparent}
+.item:hover{background:#f1f5f9}.item.on{background:#eef2ff;border-color:#c7d2fe}
+.item .co{font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .meta{font-size:11.5px;color:var(--sub);margin-top:3px;display:flex;gap:6px;flex-wrap:wrap}
+.main{overflow:auto;padding:18px 22px;min-width:0}
+.badge{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:#f1f5f9;color:#334155}
+.b-new{background:#dbeafe;color:#1d4ed8}.b-ing{background:#fef3c7;color:#92400e}.b-done{background:#dcfce7;color:#166534}.b-over{background:#fee2e2;color:#b91c1c}.b-na{background:#f1f5f9;color:#64748b}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.head h2{margin:0;font-size:19px}.head .sub{color:var(--sub);font-size:12px;margin-top:4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-top:12px}
+.card h3{margin:0 0 10px;font-size:12.5px;color:var(--brand);letter-spacing:.2px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px 16px}
+.f .l{font-size:11px;color:var(--sub)}.f .v{font-weight:600;margin-top:2px;word-break:break-all}
+.msg{white-space:pre-wrap;line-height:1.6;background:#f8fafc;border-radius:8px;padding:10px 12px;max-height:150px;overflow:auto}
+.form{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+.form label{font-size:11.5px;color:var(--sub);font-weight:700;display:block;margin-bottom:4px}
+.form label b{color:var(--accent)}
+.form select,.form input,.form textarea{width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;background:#fffdf5}
+.form textarea{min-height:64px;resize:vertical}.full{grid-column:1/-1}
+.cur{font-size:11px;color:var(--sub);margin-top:3px}
+.btns{display:flex;justify-content:flex-end;gap:8px;align-items:center;margin-top:10px}
+.btn{border:0;background:var(--brand);color:#fff;border-radius:8px;padding:9px 18px;font:inherit;font-weight:700;cursor:pointer}
+.btn:disabled{opacity:.5;cursor:default}.note{font-size:12px;color:var(--sub)}
+.tl{position:relative;margin-left:8px;padding-left:18px;border-left:2px solid var(--line)}
+.ev{position:relative;padding:0 0 14px}.ev:before{content:"";position:absolute;left:-25px;top:3px;width:10px;height:10px;border-radius:50%;background:#fff;border:2px solid var(--brand)}
+.ev.first:before{background:var(--accent);border-color:var(--accent)}
+.ev .t{font-size:11.5px;color:var(--sub)}.ev .c{margin-top:3px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.ev .m{margin-top:4px;white-space:pre-wrap;line-height:1.5}
+.empty{color:var(--sub);padding:40px;text-align:center}
+.toast{position:fixed;right:18px;bottom:18px;background:#0f172a;color:#fff;padding:10px 14px;border-radius:8px;font-size:12.5px;opacity:0;transition:.2s}.toast.on{opacity:1}
+</style></head><body>
+<div class="app">
+  <div class="side">
+    <h1>문의 목록</h1>
+    <input class="search" id="q" placeholder="회사명·제품 검색">
+    <div class="chips"><button class="chip on" data-f="open">진행 중</button><button class="chip" data-f="all">전체</button></div>
+    <div class="list" id="list"></div>
+  </div>
+  <div class="main" id="main"><div class="empty">불러오는 중…</div></div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+var S = { list: [], owners: [], stages: [], sel: '__INIT__', filter: 'open', cur: null };
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function badge(st, over){ if(over) return '<span class="badge b-over">기한 초과</span>'; var m={'신규':'b-new','처리중':'b-ing','완료':'b-done'}; return '<span class="badge '+(m[st]||'')+'">'+esc(st||'-')+'</span>'; }
+function stageBadge(s){ if(!s) return ''; var na=/^해당 없음/.test(s); return '<span class="badge '+(na?'b-na':'')+'">'+esc(s)+'</span>'; }
+function toast(t){var e=document.getElementById('toast');e.textContent=t;e.className='toast on';setTimeout(function(){e.className='toast';},2600);}
+function run(fn, arg, ok){ google.script.run.withSuccessHandler(ok).withFailureHandler(function(e){toast('오류: '+(e&&e.message||e));var b=document.getElementById('save');if(b)b.disabled=false;})[fn](arg); }
+function renderList(){
+  var q=document.getElementById('q').value.trim().toLowerCase();
+  var h=S.list.filter(function(x){ return (S.filter==='all'||x.open) && (!q||(x.company+' '+x.product).toLowerCase().indexOf(q)>=0); }).map(function(x){
+    return '<div class="item'+(x.key===S.sel?' on':'')+'" data-k="'+esc(x.key)+'"><div class="co">'+esc(x.company)+'</div><div class="meta">'+badge(x.status,x.over)+'<span>'+esc(x.product||'')+'</span><span>기한 '+esc(x.due||'-')+'</span></div></div>';
+  }).join('');
+  document.getElementById('list').innerHTML=h||'<div class="empty">해당 문의 없음</div>';
+}
+function opt(list, v){ return '<option value="">선택</option>'+list.map(function(x){return '<option'+(x===v?' selected':'')+'>'+esc(x)+'</option>';}).join(''); }
+function renderDetail(d){
+  S.cur=d; var i=d.inq;
+  var f=function(l,v){return '<div class="f"><div class="l">'+l+'</div><div class="v">'+esc(v||'-')+'</div></div>';};
+  var tl=d.hist.map(function(h,ix){
+    var tags=[h.owner?'<span class="badge">👤 '+esc(h.owner)+'</span>':'', h.stage?stageBadge(h.stage):'', h.next?'<span class="badge">다음 조치 '+esc(h.next)+'</span>':'', h.replied?'<span class="badge b-done">회신 '+esc(h.replied)+'</span>':''].join('');
+    return '<div class="ev'+(ix===0?' first':'')+'"><div class="t">'+esc(h.at)+(h.by?' · '+esc(h.by):'')+' · '+esc(h.via||'')+'</div><div class="c">'+tags+'</div>'+(h.memo?'<div class="m">'+esc(h.memo)+'</div>':'')+'</div>';
+  }).join('');
+  document.getElementById('main').innerHTML=
+   '<div class="head"><div><h2>'+esc(i.company)+'</h2><div class="sub">'+esc(i.type||'')+' · 접수 '+esc(i.time)+' · '+esc(i.team||'담당 팀 미정')+'</div></div><div>'+badge(i.status,i.over)+' '+stageBadge(i.stage)+'</div></div>'+
+   '<div class="card"><h3>기본 정보</h3><div class="grid">'+f('고객 담당자',i.name+(i.title?' '+i.title:''))+f('연락처',i.phone)+f('이메일',i.email)+f('제품 분류',i.category)+f('관심 제품',i.product)+f('수량·납기',i.qty)+f('회신 기한',i.due+(i.over?' (초과)':''))+f('회신일',i.replied)+'</div></div>'+
+   '<div class="card"><h3>고객 문의 내용</h3><div class="msg">'+esc(i.message||'(내용 없음)')+'</div></div>'+
+   '<div class="card"><h3>진행 입력 <span class="note">— 주황 표시는 필수, 저장하면 진행 이력에 기록되고 문의 탭이 갱신됨</span></h3><div class="form">'+
+     '<div><label><b>●</b> 사내 담당</label><select id="owner">'+opt(S.owners,i.owner)+'</select><div class="cur">현재: '+esc(i.owner||'미지정')+'</div></div>'+
+     '<div><label><b>●</b> 진행 단계</label><select id="stage">'+opt(S.stages,i.stage)+'</select><div class="cur">현재: '+esc(i.stage||'-')+'</div></div>'+
+     '<div><label><b>●</b> 다음 조치일</label><input type="date" id="next" value="'+esc(i.nextIso||'')+'"><div class="cur">현재: '+esc(i.next||'-')+'</div></div>'+
+     '<div class="full"><label>내용 (통화·메일·견적 등 이번 진행 내용)</label><textarea id="memo" placeholder="예) 고객과 통화, 납기 2달 가능 여부 확인 요청"></textarea></div>'+
+   '</div><div class="btns"><span class="note" id="hint"></span><button class="btn" id="save">저장</button></div></div>'+
+   '<div class="card"><h3>진행 이력 ('+d.hist.length+'건, 최신순)</h3>'+(tl?'<div class="tl">'+tl+'</div>':'<div class="note">이력 없음</div>')+'</div>';
+  document.getElementById('save').onclick=save;
+}
+function load(key){ S.sel=key; renderList(); document.getElementById('main').innerHTML='<div class="empty">불러오는 중…</div>'; run('detailGet', key, renderDetail); }
+function save(){
+  var p={key:S.sel, owner:document.getElementById('owner').value, stage:document.getElementById('stage').value, next:document.getElementById('next').value, memo:document.getElementById('memo').value.trim()};
+  var i=S.cur.inq;
+  if(p.owner===(i.owner||'')&&p.stage===(i.stage||'')&&p.next===(i.nextIso||'')&&!p.memo){toast('바뀐 내용이 없습니다');return;}
+  if(!p.owner||!p.stage){toast('사내 담당과 진행 단계를 선택해 주세요');return;}
+  document.getElementById('save').disabled=true;
+  run('detailSave', p, function(r){ toast(r.msg||'저장했습니다'); S.list=r.list||S.list; renderList(); renderDetail(r.detail); });
+}
+document.getElementById('list').onclick=function(e){var it=e.target.closest('.item');if(it)load(it.getAttribute('data-k'));};
+document.getElementById('q').oninput=renderList;
+Array.prototype.forEach.call(document.querySelectorAll('.chip'),function(c){c.onclick=function(){S.filter=c.getAttribute('data-f');document.querySelectorAll('.chip').forEach(function(x){x.classList.toggle('on',x===c);});renderList();};});
+run('detailInit', null, function(r){ S.list=r.list; S.owners=r.owners; S.stages=r.stages; if(S.sel==='__'+'INIT__'||!S.sel){var f=S.list.filter(function(x){return x.open;})[0]||S.list[0]; S.sel=f?f.key:'';} if(S.sel) load(S.sel); else {renderList(); document.getElementById('main').innerHTML='<div class="empty">문의가 없습니다</div>';} });
+</script></body></html>
+`;
