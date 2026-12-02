@@ -365,11 +365,6 @@ function closeNA_(sh, c, r, o, who) {
 const FINAL_STAGES = /^(수주|실주)/; // 이 단계를 고르면 상태 자동 완료
 function autoReplied_(sh, c, r, o, who, fillReply, stageEdit) {
   const done = [];
-  // 진행 단계를 고르면 처리 메모에 "MM-dd 단계" 한 줄 자동 추가 (직접 쓴 메모는 유지, 같은 날 같은 단계는 중복 안 함)
-  if (stageEdit && c[H.memo] && o[H.stage]) {
-    const tag = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'MM-dd') + ' ' + o[H.stage], memo = String(o[H.memo] || '');
-    if (memo.indexOf(tag) < 0) { o[H.memo] = memo ? memo + '\n' + tag : tag; sh.getRange(r, c[H.memo]).setValue(o[H.memo]); done.push('처리 메모 기록'); }
-  }
   if (fillReply && c[H.replied] && !o[H.replied]) { const d = new Date(); d.setHours(0, 0, 0, 0); sh.getRange(r, c[H.replied]).setValue(d); log_(SHEET, sh.getRange(r, c[H.replied]).getA1Notation(), o[FIELDS.company], H.replied, '', fmtD_(d), who, '자동 (진행 단계: ' + o[H.stage] + ')'); done.push('회신일 오늘'); }
   if (fillReply && c[H.replied] && !o[H.replied]) o[H.replied] = new Date();
   if (stageEdit && FINAL_STAGES.test(String(o[H.stage])) && o[H.owner] && o[FIELDS.status] !== '완료') {
@@ -675,10 +670,14 @@ function weeklyReportMail_() {
 }
 /** 필요할 때 실행: 주간 보고 PDF 메일을 지금 바로 발송 (처음 실행 시 드라이브 권한 승인) */
 function 주간보고발송() { weeklyReportMail_(); }
+// 설정 탭 "아침 알림 메일"·"업데이트 확인 요청 메일"에 아니오/중지를 적으면 해당 메일만 멈춤 (비어 있으면 발송)
+function mailOff_(key) { return /^(아니오|아니요|no|off|중지|일시 ?중지|미사용|x)/i.test(String(cfg_()[key] || '').trim()); }
+const CFG_MORNING = '아침 알림 메일', CFG_NUDGE = '업데이트 확인 요청 메일';
 function dailyReminder() {
   const day = new Date().getDay(); if (day === 0 || day === 6) return; // 주말 제외
   if (day === 1) { try { downloadFollowupMail_(); } catch (err) {} }
-  try { nudgeMail_(); } catch (err) {}
+  if (!mailOff_(CFG_NUDGE)) { try { nudgeMail_(); } catch (err) {} }
+  if (mailOff_(CFG_MORNING)) return;
   const items = remindItems_(); if (!items.length) return;
   const mails = teamMails_(), teams = {};
   items.forEach((x) => teamsOf_(x.team).forEach((t) => { (teams[t] = teams[t] || []).push(x); })); // 공동 담당(예: 영업1팀, 부설연구소)은 각 팀에 모두
