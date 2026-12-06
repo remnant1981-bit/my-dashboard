@@ -188,7 +188,8 @@ function teamMails_() { // 설정 탭 "알림 팀"·"알림 사용"·"알림 메
   });
   return m;
 }
-function fmtD_(d) { return d instanceof Date ? Utilities.formatDate(d, Session.getScriptTimeZone(), 'MM-dd(E)') : String(d || ''); }
+function kday_(d) { return '일월화수목금토'.charAt(Number(Utilities.formatDate(d, Session.getScriptTimeZone(), 'u')) % 7); } // 요일 한글 (u: 1=월 … 7=일)
+function fmtD_(d) { return d instanceof Date ? Utilities.formatDate(d, Session.getScriptTimeZone(), 'MM-dd') + '(' + kday_(d) + ')' : String(d || ''); }
 // 알림 메일 보낸 사람 이름 (발신 주소는 시트 소유 계정으로 고정됨). 설정 탭 운영 설정 "알림 발신자 이름"으로 변경 가능
 function mail_(to, subject, body) {
   if (!to) return false;
@@ -546,7 +547,8 @@ function rows_(name) { const sh = ss_().getSheetByName(name); if (!sh || sh.getL
 function weekRange_(now) { const mon = new Date(now); mon.setHours(0, 0, 0, 0); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7) - 7); const end = new Date(mon); end.setDate(mon.getDate() + 7); return { mon: mon, end: end }; }
 function weeklyData_(now) {
   const tz = Session.getScriptTimeZone(), w = weekRange_(now), today = new Date(now); today.setHours(0, 0, 0, 0);
-  const ref = new Date(w.mon), m0 = new Date(ref.getFullYear(), ref.getMonth(), 1), m1 = new Date(ref.getFullYear(), ref.getMonth() + 1, 1);
+  // 주차·이번 달 기준 = 그 주 목요일이 속한 달 (예: 11/30~12/6 → 12월 1주차, 누계도 12월)
+  const ref = new Date(w.mon.getTime() + 3 * 864e5), m0 = new Date(ref.getFullYear(), ref.getMonth(), 1), m1 = new Date(ref.getFullYear(), ref.getMonth() + 1, 1);
   const inW = (d) => d && d >= w.mon && d < w.end, inM = (d) => d && d >= m0 && d < m1, md = (d) => Utilities.formatDate(d, tz, 'M/d');
   const q = rows_(SHEET), c = q.c, g = (r, k) => (c[k] ? r[c[k] - 1] : '');
   const inq = q.v.filter((r) => String(g(r, FIELDS.company)).trim() && !NA_STAGE.test(String(g(r, H.stage))));
@@ -619,7 +621,7 @@ function htmlToPdf_(html, name) {
   }
 }
 function weeklyHtml_(D, test) {
-  const tz = D.tz, w = D.w, sun = new Date(w.end.getTime() - 864e5), mo = Utilities.formatDate(D.ref, tz, 'M'), wk = Math.ceil((w.mon.getDate() + new Date(w.mon.getFullYear(), w.mon.getMonth(), 1).getDay() - 1) / 7) || 1;
+  const tz = D.tz, w = D.w, sun = new Date(w.end.getTime() - 864e5), mo = Utilities.formatDate(D.ref, tz, 'M'), wk = Math.ceil(D.ref.getDate() / 7) || 1;
   const E = esc_, md = D.md, act = weeklyActions_(D), th = 'font-size:11px;color:#1e3a8a;text-align:left;padding:3px 7px;border-bottom:1.5px solid #1e3a8a', td = 'font-size:11px;padding:3px 7px;border-bottom:1px solid #e2e8f0;vertical-align:top', hl = 'background:#fffbeb;font-weight:bold;';
   // 지난주 건: 노란 배경(구글 문서 경유 PDF에서 표시) + 첫 칸 주황 ● + 굵은 글씨 (배경이 안 나오는 대체 변환에서도 구분되도록)
   const MK = '<span style="color:#ea580c">● </span>', HLC = '#fde68a';
@@ -801,7 +803,7 @@ const HIST_SHEET = '진행 이력', HIST_LABELS = ['일시', '문의 키', '회�
 const HIST_FIELDS = [H.owner, H.stage, H.next, H.memo, H.replied];
 function histSheet_() { let sh = ss_().getSheetByName(HIST_SHEET); if (!sh) { sh = ss_().insertSheet(HIST_SHEET); header_(sh, HIST_LABELS, '#f59e0b'); sh.getRange('A:J').setNumberFormat('@'); } return sh; }
 function inqKey_(v) { return isDate_(v) ? Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm') : String(v || '').trim().slice(0, 16); }
-function dtxt_(v, f) { const d = asDate_(v); return d ? Utilities.formatDate(d, Session.getScriptTimeZone(), f || 'yyyy-MM-dd') : String(v || ''); }
+function dtxt_(v, f) { const d = asDate_(v); if (!d) return String(v || ''); f = f || 'yyyy-MM-dd'; return /\(E\)$/.test(f) ? Utilities.formatDate(d, Session.getScriptTimeZone(), f.replace('(E)', '')) + '(' + kday_(d) + ')' : Utilities.formatDate(d, Session.getScriptTimeZone(), f); }
 function userName_(email) { // 권한 관리 탭 구글 계정 → 이름
   if (!email) return '';
   try { const sh = ss_().getSheetByName(ACL_SHEET), c = cols_(sh); const hit = sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), sh.getLastColumn()).getValues().find((r) => String(r[c['구글 계정'] - 1]).toLowerCase() === email.toLowerCase()); if (hit && hit[c['이름'] - 1]) return String(hit[c['이름'] - 1]); } catch (err) {}
