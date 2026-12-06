@@ -596,7 +596,7 @@ function weeklyActions_(D) {
   const a = [];
   D.open.forEach((x) => { if (x.due && x.due < D.today && !x.replied) a.push(['회신 기한 초과', x.company + ' (' + x.product + ') — 기한 ' + D.md(x.due) + ', ' + (x.owner || '담당 미지정') + ', ' + x.stage + (x.memo ? ', "' + x.memo.slice(0, 30) + '"' : '')]); });
   D.open.forEach((x) => { if (!x.owner) a.push(['사내 담당 미지정', x.company + ' (' + x.product + ')' + (x.due ? ' — 기한 ' + D.md(x.due) : '') + ', ' + (x.team || '담당 팀 미지정')]); });
-  if (D.dlTodo.length) a.push(['다운로드 후속 연락', '미연락 ' + D.dlTodo.length + '곳 (' + D.dlTodo.slice(0, 3).map((x) => x.company).join(', ') + (D.dlTodo.length > 3 ? ' 등' : '') + ')']);
+  // 다운로드 후속 연락(미연락)은 조치 필요에서 제외 (12-07 요청) — 4번 '지난주 자료 다운로드' 표의 후속 칸으로 확인
   return a;
 }
 // HTML → PDF. 구글 문서로 변환 후 PDF로 내보내야 표 칸 배경색이 보임 (기본 변환은 배경색 미지원).
