@@ -594,7 +594,9 @@ function weeklyData_(now) {
 }
 function weeklyActions_(D) {
   const a = [];
-  D.open.forEach((x) => { if (x.due && x.due < D.today && !x.replied) a.push(['진행 업데이트 필요', x.company + ' (' + x.product + ') — 회신 기한 ' + D.md(x.due) + ', ' + (x.owner || '담당자 배정 예정') + ', ' + x.stage + (x.memo ? ', "' + x.memo.slice(0, 30) + '"' : '')]); });
+  D.open.forEach((x) => { if (!(x.due && x.due < D.today && !x.replied)) return;
+    if (!x.owner || x.stage === '신규') a.push(['진행 시 업데이트 요함', x.company + ' (' + x.product + ') — 회신 기한 ' + D.md(x.due)]); // 아직 착수 전(검토·배정 단계)
+    else a.push(['진행 업데이트 필요', x.company + ' (' + x.product + ') — 회신 기한 ' + D.md(x.due) + ', ' + x.owner + ', ' + x.stage + (x.memo ? ', "' + x.memo.slice(0, 30) + '"' : '')]); });
   const un = D.open.filter((x) => !x.owner); if (un.length) a.push(['담당자 배정 예정 ' + un.length + '건', un.map((x) => x.company + ' (' + x.product + (x.due ? ', 회신 ' + D.md(x.due) : '') + ')').join(' · ')]);
   // 다운로드 후속 연락(미연락)은 조치 필요에서 제외 (12-07 요청) — 4번 '지난주 자료 다운로드' 표의 후속 칸으로 확인
   return a;
