@@ -594,8 +594,8 @@ function weeklyData_(now) {
 }
 function weeklyActions_(D) {
   const a = [];
-  D.open.forEach((x) => { if (x.due && x.due < D.today && !x.replied) a.push(['진행 업데이트 필요', x.company + ' (' + x.product + ') — 회신 기한 ' + D.md(x.due) + ', ' + (x.owner || '담당 미지정') + ', ' + x.stage + (x.memo ? ', "' + x.memo.slice(0, 30) + '"' : '')]); });
-  D.open.forEach((x) => { if (!x.owner) a.push(['사내 담당 미지정', x.company + ' (' + x.product + ')' + (x.due ? ' — 기한 ' + D.md(x.due) : '') + ', ' + (x.team || '담당 팀 미지정')]); });
+  D.open.forEach((x) => { if (x.due && x.due < D.today && !x.replied) a.push(['진행 업데이트 필요', x.company + ' (' + x.product + ') — 회신 기한 ' + D.md(x.due) + ', ' + (x.owner || '담당자 배정 예정') + ', ' + x.stage + (x.memo ? ', "' + x.memo.slice(0, 30) + '"' : '')]); });
+  const un = D.open.filter((x) => !x.owner); if (un.length) a.push(['담당자 배정 예정 ' + un.length + '건', un.map((x) => x.company + ' (' + x.product + (x.due ? ', 회신 ' + D.md(x.due) : '') + ')').join(' · ')]);
   // 다운로드 후속 연락(미연락)은 조치 필요에서 제외 (12-07 요청) — 4번 '지난주 자료 다운로드' 표의 후속 칸으로 확인
   return a;
 }
@@ -622,31 +622,33 @@ function htmlToPdf_(html, name) {
 }
 function weeklyHtml_(D, test) {
   const tz = D.tz, w = D.w, sun = new Date(w.end.getTime() - 864e5), mo = Utilities.formatDate(D.ref, tz, 'M'), wk = Math.ceil(D.ref.getDate() / 7) || 1;
-  const E = esc_, md = D.md, act = weeklyActions_(D), th = 'font-size:11px;color:#1e3a8a;text-align:left;padding:3px 7px;border-bottom:1.5px solid #1e3a8a', td = 'font-size:11px;padding:3px 7px;border-bottom:1px solid #e2e8f0;vertical-align:top', hl = 'background:#fffbeb;font-weight:bold;';
+  const cap = (list, n) => list.slice(0, n), more = (list, n, cols) => list.length > n ? '<tr><td colspan="' + cols + '" style="font-size:10.5px;color:#64748b;padding:3px 7px">외 ' + (list.length - n) + '건 — 문의 접수 시트에서 확인</td></tr>' : '';
+  const isNewW = (x) => x.time && x.time >= D.w.mon && x.time < D.w.end, older = D.open.filter((x) => !isNewW(x));
+  const E = esc_, md = D.md, act = weeklyActions_(D), th = 'font-size:11px;color:#1e3a8a;text-align:left;padding:3px 7px;border-bottom:1.5px solid #1e3a8a', td = 'font-size:11px;padding:2px 7px;border-bottom:1px solid #e2e8f0;vertical-align:top', hl = 'background:#fffbeb;font-weight:bold;';
   // 지난주 건: 노란 배경(구글 문서 경유 PDF에서 표시) + 첫 칸 주황 ● + 굵은 글씨 (배경이 안 나오는 대체 변환에서도 구분되도록)
   const MK = '<span style="color:#ea580c">● </span>', HLC = '#fde68a';
   const cell = (x, on, extra, first) => '<td' + (on ? ' bgcolor="' + HLC + '"' : '') + ' style="' + td + (on ? ';font-weight:bold;background-color:' + HLC : '') + (extra || '') + '">' + (on && first ? MK : '') + x + '</td>';
   const tag = (t, bg, fg) => '<span style="font-size:10px;font-weight:bold;color:' + fg + '">' + E(t) + '</span>';
-  const h2 = (t) => '<div style="font-size:13px;font-weight:bold;color:#1e3a8a;margin:10px 0 5px;padding-bottom:3px;border-bottom:2px solid #1e3a8a">' + t + '</div>';
+  const h2 = (t) => '<div style="font-size:13px;font-weight:bold;color:#1e3a8a;margin:7px 0 3px;padding-bottom:2px;border-bottom:2px solid #1e3a8a">' + t + '</div>';
   const tbl = (heads, rows) => '<table style="border-collapse:collapse;width:100%"><tr>' + heads.map((x) => '<th style="' + th + '">' + x + '</th>').join('') + '</tr>' + rows.join('') + '</table>';
   const none = (n) => '<tr><td colspan="' + n + '" style="' + td + ';color:#94a3b8">없음</td></tr>';
-  const kpi = (lb, v, u, m) => '<td style="width:25%;padding:6px 12px;border:1px solid #cbd5e1;border-top:3px solid #1e3a8a;vertical-align:top"><div style="font-size:11px;color:#64748b;font-weight:bold">' + lb + '</div><div style="font-size:20px;font-weight:bold;margin-top:1px;color:#1e3a8a">' + E(v) + '<span style="font-size:13px">' + u + '</span></div><div style="font-size:10.5px;color:#64748b">' + m + '</div></td>';
+  const kpi = (lb, v, u, m) => '<td style="width:25%;padding:4px 12px;border:1px solid #cbd5e1;border-top:3px solid #1e3a8a;vertical-align:top"><div style="font-size:11px;color:#64748b;font-weight:bold">' + lb + '</div><div style="font-size:18px;font-weight:bold;margin-top:0;color:#1e3a8a">' + E(v) + '<span style="font-size:13px">' + u + '</span></div><div style="font-size:10.5px;color:#64748b">' + m + '</div></td>';
   let h = '<html><head><meta charset="utf-8"></head><body style="margin:0;font-family:\'Malgun Gothic\',\'Noto Sans KR\',sans-serif;color:#0f172a">';
   if (test) h += '<div style="color:#92400e;font-size:10.5px;padding:2px 24px">[테스트 발송 — 관리자에게만 보냄]</div>';
   h += '<div style="padding:8px 24px 6px;border-bottom:3px solid #1e3a8a"><div style="font-size:20px;font-weight:bold;color:#1e3a8a">SMG 홈페이지 주간 보고</div><div style="font-size:11px;color:#475569;margin-top:3px">' + mo + '월 ' + wk + '주차 · ' + md(w.mon) + '(월) ~ ' + md(sun) + '(일) &nbsp;|&nbsp; ' + Utilities.formatDate(new Date(), tz, 'M/d HH:mm') + ' 자동 생성 &nbsp;|&nbsp; <span style="color:#ea580c">●</span>·노란색 = 지난주 발생 건 &nbsp;|&nbsp; 영업 정보 포함 — 외부 공유 금지</div></div><div style="padding:0 24px">';
   h += h2('1. 한눈에 보기') + '<table style="border-collapse:collapse;width:100%"><tr>' + kpi('신규 견적·기술 문의', D.newW.length, '건', mo + '월 누계 ' + D.newM + '건') + kpi('자료 다운로드', D.dlW.reduce((a, x) => a + x.n, 0), '건', mo + '월 누계 ' + D.dlM.reduce((a, x) => a + x.n, 0) + '건') +
     kpi('방문자', D.k.visW, '명', mo + '월 누계 ' + E(D.k.visM) + '명') + kpi('구글 검색 클릭', D.k.clkW, '회', mo + '월 누계 ' + E(D.k.clkM) + '회') + '</tr></table>' +
     '<div style="font-size:10.5px;color:#64748b;margin-top:4px">진행 중 문의 ' + D.open.length + '건 · 기한 내 회신율 ' + D.onTime + ' (' + mo + '월)</div>';
-  h += h2('2. 조치 필요') + '<table style="border-collapse:collapse;width:100%"><tr><td style="border:2px solid #dc2626;padding:8px 14px">' + (act.length ? '<div style="font-size:12.5px;font-weight:bold;color:#b91c1c;margin-bottom:4px">확인·업데이트가 필요한 건 (' + md(D.today) + ' 기준)</div><ul style="margin:0;padding-left:18px">' + act.map((x) => '<li style="font-size:11px;line-height:1.5"><b>' + E(x[0]) + '</b> ' + E(x[1]) + '</li>').join('') + '</ul>' : '<div style="font-size:12px;color:#067647">조치가 필요한 건 없음</div>') + '</td></tr></table>';
-  h += h2('3. 지난주 신규 문의') + tbl(['접수일', '회사', '제품', '담당 팀', '상태'], D.newW.length ? D.newW.map((x) => '<tr>' + cell(md(x.time), 1, '', 1) + cell(E(x.company), 1) + cell(E(String(x.product).slice(0, 40)), 1) + cell(E(x.team), 1) + cell(tag(x.status || '신규', '', '#1d4ed8'), 1) + '</tr>') : [none(5)]);
-  h += h2('4. 지난주 자료 다운로드') + tbl(['일시', '회사', '관심 제품', '담당 팀'], D.dlW.length ? D.dlW.map((x) => '<tr>' + cell(md(x.time), 1, '', 1) + cell(E(x.company) + (x.n > 1 ? ' <span style="color:#64748b;font-weight:normal">(' + x.n + '회)</span>' : ''), 1) + cell(E(String(x.product).split(',').length >= 5 ? '전 제품' : x.product), 1) + cell(E(String(x.team).split(',').length >= 4 ? '관리자 확인' : x.team), 1) + '</tr>') : [none(4)]) +
+  h += h2('2. 진행 확인') + '<table style="border-collapse:collapse;width:100%"><tr><td style="border:2px solid #f59e0b;padding:6px 14px">' + (act.length ? '<div style="font-size:12.5px;font-weight:bold;color:#92400e;margin-bottom:4px">이번 주 확인할 건 (' + md(D.today) + ' 기준)</div><ul style="margin:0;padding-left:18px">' + act.map((x) => '<li style="font-size:11px;line-height:1.5"><b>' + E(x[0]) + '</b> ' + E(x[1]) + '</li>').join('') + '</ul>' : '<div style="font-size:12px;color:#067647">모든 문의가 순조롭게 진행 중</div>') + '</td></tr></table>';
+  h += h2('3. 지난주 신규 문의') + tbl(['접수일', '회사', '제품', '담당 팀', '상태'], D.newW.length ? cap(D.newW, 6).map((x) => '<tr>' + cell(md(x.time), 1, '', 1) + cell(E(x.company), 1) + cell(E(String(x.product).slice(0, 40)), 1) + cell(E(x.team), 1) + cell(tag(x.status || '신규', '', '#1d4ed8'), 1) + '</tr>').concat([more(D.newW, 6, 5)]) : [none(5)]);
+  h += h2('4. 지난주 자료 다운로드') + tbl(['일시', '회사', '관심 제품', '담당 팀'], D.dlW.length ? cap(D.dlW, 5).map((x) => '<tr>' + cell(md(x.time), 1, '', 1) + cell(E(x.company) + (x.n > 1 ? ' <span style="color:#64748b;font-weight:normal">(' + x.n + '회)</span>' : ''), 1) + cell(E(String(x.product).split(',').length >= 5 ? '전 제품' : x.product), 1) + cell(E(String(x.team).split(',').length >= 4 ? '관리자 확인' : x.team), 1) + '</tr>').concat([more(D.dlW, 5, 4)]) : [none(4)]) +
     (D.internalW ? '<div style="font-size:10.5px;color:#64748b;margin-top:3px">사내(@sungsil.com) 다운로드 ' + D.internalW + '건은 제외</div>' : '');
-  h += h2('5. 진행 중 문의 (회신 기한 순)') + tbl(['회사', '제품', '담당', '진행', '회신 기한'], D.open.length ? D.open.map((x) => { const over = x.due && x.due < D.today && !x.replied, isNew = x.time && x.time >= w.mon && x.time < w.end;
-    return '<tr>' + cell(E(x.company), isNew, '', 1) + cell(E(x.product), isNew) + cell(E(x.owner || '미지정'), isNew, x.owner ? '' : ';color:#b45309') + cell(tag(x.stage, '', x.stage === '신규' ? '#1d4ed8' : '#92400e'), isNew) + cell(x.due ? (over ? tag(md(x.due) + ' · 업데이트 필요', '', '#b45309') : md(x.due) + (x.replied ? ' (회신 완료)' : '')) : '-', isNew) + '</tr>'; }) : [none(5)]);
-  h += h2('6. 홈페이지 유입 (최근 28일)') + '<table style="border-collapse:collapse;width:100%"><tr><td style="width:50%;vertical-align:top;padding-right:12px">' + tbl(['유입 경로', '', '비중'], D.k.ch.map((x) => '<tr><td style="' + td + '">' + x.name + '</td><td style="' + td + ';width:40%"><span style="color:#3b82f6;letter-spacing:-1px">' + new Array(Math.max(1, Math.round(x.pct / 4)) + 1).join('■') + '</span></td><td style="' + td + '">' + x.pct + '%</td></tr>')) +
-    '</td><td style="width:50%;vertical-align:top;padding-left:12px">' + tbl(['많이 본 페이지', '조회'], D.k.pages.map((x) => '<tr><td style="' + td + '">' + E(x.name) + '</td><td style="' + td + '">' + x.n + '</td></tr>')) + '</td></tr></table>' +
-    (D.k.kwT ? '<div style="font-size:10.5px;color:#64748b;margin-top:3px">검색 첫 페이지 키워드: 구글 ' + E(D.k.kwG) + '개 · 네이버 ' + E(D.k.kwN) + '개 (' + E(D.k.kwT) + '개 중)</div>' : '');
-  h += h2('7. ' + (D.impIsWeek ? '지난주' : '최근') + ' 홈페이지·시스템 개선') + tbl(['날짜', '내용'], D.imp.length ? D.imp.map((x) => '<tr>' + cell(md(x.d), D.impIsWeek, ';width:60px', 1) + cell(E(x.t), D.impIsWeek) + '</tr>') : [none(2)]);
+  h += h2('5. 이전 접수 · 진행 중 문의 (회신 기한 순)') + tbl(['회사', '제품', '담당', '진행', '회신 기한'], older.length ? cap(older, 5).map((x) => { const over = x.due && x.due < D.today && !x.replied, isNew = x.time && x.time >= w.mon && x.time < w.end;
+    return '<tr>' + cell(E(x.company), isNew, '', 1) + cell(E(x.product), isNew) + cell(E(x.owner || '배정 예정'), isNew, x.owner ? '' : ';color:#b45309') + cell(tag(x.stage, '', x.stage === '신규' ? '#1d4ed8' : '#92400e'), isNew) + cell(x.due ? (over ? tag(md(x.due) + ' · 업데이트 필요', '', '#b45309') : md(x.due) + (x.replied ? ' (회신 완료)' : '')) : '-', isNew) + '</tr>'; }).concat([more(older, 5, 5)]) : [none(5)]);
+  h += h2('6. 홈페이지 유입 (최근 28일)') + '<div style="font-size:11px;line-height:1.7"><b style="color:#1e3a8a">유입 경로</b> &nbsp;' + D.k.ch.map((x) => E(x.name) + ' <b>' + x.pct + '%</b>').join(' · ') +
+    '<br><b style="color:#1e3a8a">많이 본 페이지</b> &nbsp;' + D.k.pages.map((x) => E(x.name) + ' ' + Number(x.n).toLocaleString()).join(' · ') +
+    (D.k.kwT ? '<br><b style="color:#1e3a8a">검색 첫 페이지 키워드</b> &nbsp;구글 ' + E(D.k.kwG) + '개 · 네이버 ' + E(D.k.kwN) + '개 (' + E(D.k.kwT) + '개 중)' : '') + '</div>';
+  h += h2('7. ' + (D.impIsWeek ? '지난주' : '최근') + ' 홈페이지·시스템 개선') + tbl(['날짜', '내용'], D.imp.length ? cap(D.imp, 3).map((x) => '<tr>' + cell(md(x.d), D.impIsWeek, ';width:60px', 1) + cell(E(x.t), D.impIsWeek) + '</tr>').concat([more(D.imp, 3, 2)]) : [none(2)]);
   h += '</div></body></html>';
   return { html: h, label: mo + '월 ' + wk + '주차 (' + md(w.mon) + '~' + md(sun) + ')', actions: act.length };
 }
@@ -665,14 +667,14 @@ function weeklyReportMail_() {
   const link = ss_().getUrl() + (sh ? '#gid=' + sh.getSheetId() : '');
   const lines = ['SMG 홈페이지 ' + R.label + ' 주간 보고를 PDF로 첨부합니다.', '',
     '· 신규 문의 ' + nNew + '건 · 자료 다운로드 ' + nDl + '건 · 방문자 ' + D.k.visW + '명',
-    '· 조치 필요 ' + R.actions + '건 (PDF 2번 항목 참고)', '', '실시간 현황(보고 탭): ' + link, '※ 고객 정보 포함 — 외부 공유 금지'];
+    '· 진행 확인 ' + R.actions + '건 (PDF 2번 항목 참고)', '', '실시간 현황(보고 탭): ' + link, '※ 고객 정보 포함 — 외부 공유 금지'];
   const htmlBody = (test ? '<p style="color:#92400e;font-size:12px">[테스트 발송 — 관리자에게만 보냄. 설정 탭 "주간 보고 발송"을 "발송"으로 바꾸면 받는 사람 전원에게 나감]</p>' : '') +
     '<div style="font-family:\'Malgun Gothic\',sans-serif;font-size:14px;line-height:1.7">SMG 홈페이지 <b>' + esc_(R.label) + '</b> 주간 보고를 PDF로 첨부합니다.<br><br>' +
     '· 신규 문의 <b>' + nNew + '</b>건 · 자료 다운로드 <b>' + nDl + '</b>건 · 방문자 <b>' + D.k.visW + '</b>명<br>' +
-    '· 조치 필요 <b style="color:#b91c1c">' + R.actions + '</b>건 (PDF 2번 항목 참고)<br><br>' +
+    '· 진행 확인 <b style="color:#b45309">' + R.actions + '</b>건 (PDF 2번 항목 참고)<br><br>' +
     '<a href="' + link + '">실시간 현황 보기 (보고 탭)</a><br><span style="color:#64748b;font-size:12px">※ 고객 정보 포함 — 외부 공유 금지</span></div>';
   let name = 'SMG 홈페이지 문의'; try { name = String(cfg[CFG.sender] || '').trim() || name; } catch (err) {}
-  MailApp.sendEmail({ to: to, subject: (test ? '[테스트] ' : '') + '[SMG 홈페이지 주간 보고] ' + R.label + ' · 신규 문의 ' + nNew + ' · 다운로드 ' + nDl + ' · 조치 필요 ' + R.actions,
+  MailApp.sendEmail({ to: to, subject: (test ? '[테스트] ' : '') + '[SMG 홈페이지 주간 보고] ' + R.label + ' · 신규 문의 ' + nNew + ' · 다운로드 ' + nDl + ' · 진행 확인 ' + R.actions,
     body: (test ? '[테스트 발송 — 관리자에게만 보냄]\n\n' : '') + lines.join('\n'), htmlBody: htmlBody, name: name, attachments: [pdf] });
 }
 /** 필요할 때 실행: 주간 보고 PDF 메일을 지금 바로 발송 (처음 실행 시 드라이브 권한 승인) */
