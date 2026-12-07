@@ -12,7 +12,7 @@
  *
  * 회신 기한 관리 (입력 부담 최소화)
  *  - 사내 담당에 이름을 넣으면 "접수 확인" 시각이 자동 기록됨 (= 담당자가 문의를 인지함)
- *  - 진행 단계(견적 검토·견적 발송·협의 중·수주·실주·보류)는 선택 입력. 바꿀 때마다 변경 로그에 이력이 남음
+ *  - 진행 단계(견적 검토·견적 발송·협의 중·수주·진행 종료(고객 사유·당사 사유)·보류)는 선택 입력. 바꿀 때마다 변경 로그에 이력이 남음
  *  - 새 문의: 담당 팀 알림 메일로 즉시 안내 / 평일 아침: 담당 미지정·오늘 기한·기한 초과 건을 팀별로 메일 (installTriggers 1회 실행)
  *  - 회신 기한이 지났는데 회신일이 비어 있으면: 담당 팀 + 관리자에게 즉시 1회 메일 (1시간마다 확인, 08~19시. 팀 알림은 설정 탭에서 끌 수 있음)
  *  - 월요일 아침: 연락처를 남겼는데 "미연락"인 자료 다운로드 목록을 관리자에게 메일
@@ -32,7 +32,7 @@ const CAT = { temperature: '온도센서', thermowell: '써모웰', heater: '히
 function catName_(v) { return String(v || '').split(',').map((x) => CAT[x.trim()] || x.trim()).filter(Boolean).join(', '); }
 const KEYS = Object.keys(FIELDS), LABELS = KEYS.map((k) => FIELDS[k]);
 const NA_STAGE = /^해당 없음/; // 진행 단계 "해당 없음(영업 제안·스팸)" → 상태 완료, 알림·지표 제외
-const REPLIED_STAGES = ['견적 발송', '협의 중', '수주', '실주']; // 기본값. 설정 탭 "진행 단계·회신으로 봄" 표가 있으면 그 표를 따름
+const REPLIED_STAGES = ['견적 발송', '협의 중', '수주', '진행 종료(고객 사유)', '진행 종료(당사 사유)', '실주']; // 기본값. 설정 탭 "진행 단계·회신으로 봄" 표가 있으면 그 표를 따름
 const H = { owner: '사내 담당', memo: '처리 메모', replied: '회신일', next: '다음 조치일', updated: '최종 업데이트', ack: '접수 확인', stage: '진행 단계', due: '회신 기한', team: '담당 팀' };
 const SET_SHEET = '설정';
 // 아래 값은 기본값. 설정 탭 "운영 설정 · 값" 표에 같은 항목이 있으면 그 값을 씀 (코드 수정 없이 시트에서 변경)
@@ -362,14 +362,14 @@ function onEdit(e) {
 }
 
 // 진행 자동화: 진행 단계를 고르거나 회신일을 넣으면 상태 "신규" → "처리중" (사내 담당이 있을 때)
-//  + 회신으로 보는 단계(설정 탭 "회신으로 봄" 체크: 견적 발송·협의 중·수주·실주)면 회신일이 비어 있을 때 오늘 날짜 → 회신 기한 알림에서 빠짐
+//  + 회신으로 보는 단계(설정 탭 "회신으로 봄" 체크: 견적 발송·협의 중·수주·진행 종료)면 회신일이 비어 있을 때 오늘 날짜 → 회신 기한 알림에서 빠짐
 // "해당 없음(영업 제안·스팸)": 고객 회신 대상 아님 → 상태 완료(규칙 예외), 처리 메모 자동, 회신 기한 알림·지표에서 제외
 function closeNA_(sh, c, r, o, who) {
   if (c[H.memo] && !o[H.memo]) sh.getRange(r, c[H.memo]).setValue('해당 없음 처리 (영업 제안·스팸 등)');
   if (o[FIELDS.status] !== '완료') { sh.getRange(r, c[FIELDS.status]).setValue('완료'); log_(SHEET, sh.getRange(r, c[FIELDS.status]).getA1Notation(), o[FIELDS.company], FIELDS.status, o[FIELDS.status], '완료', who, '자동 (해당 없음)'); }
   ss_().toast('해당 없음으로 처리했습니다 (상태 완료, 알림·지표 제외).', '진행 처리', 6);
 }
-const FINAL_STAGES = /^(수주|실주)/; // 이 단계를 고르면 상태 자동 완료
+const FINAL_STAGES = /^(수주|진행 종료|실주)/; // 이 단계를 고르면 상태 자동 완료 (실주는 예전 이름, 기존 행 호환)
 function autoReplied_(sh, c, r, o, who, fillReply, stageEdit) {
   const done = [];
   if (fillReply && c[H.replied] && !o[H.replied]) { const d = new Date(); d.setHours(0, 0, 0, 0); sh.getRange(r, c[H.replied]).setValue(d); log_(SHEET, sh.getRange(r, c[H.replied]).getA1Notation(), o[FIELDS.company], H.replied, '', fmtD_(d), who, '자동 (진행 단계: ' + o[H.stage] + ')'); done.push('회신일 오늘'); }
