@@ -810,7 +810,7 @@ function installTriggers() {
 const HIST_SHEET = '진행 이력', HIST_LABELS = ['일시', '문의 키', '회사명', '사내 담당', '진행 단계', '다음 조치일', '회신일', '내용', '입력자', '경로'];
 const HIST_FIELDS = [H.owner, H.stage, H.next, H.memo, H.replied];
 function histSheet_() { let sh = ss_().getSheetByName(HIST_SHEET); if (!sh) { sh = ss_().insertSheet(HIST_SHEET); header_(sh, HIST_LABELS, '#f59e0b'); sh.getRange('A:J').setNumberFormat('@'); } return sh; }
-function inqKey_(v) { return isDate_(v) ? Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm') : String(v || '').trim().slice(0, 16); }
+function inqKey_(v) { return isDate_(v) ? Utilities.formatDate(new Date(Math.round(v.getTime() / 60000) * 60000), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm') : String(v || '').trim().slice(0, 16); } // 분 단위 반올림 (시트 표시와 일치)
 function dtxt_(v, f) { const d = asDate_(v); if (!d) return String(v || ''); f = f || 'yyyy-MM-dd'; return /\(E\)$/.test(f) ? Utilities.formatDate(d, Session.getScriptTimeZone(), f.replace('(E)', '')) + '(' + kday_(d) + ')' : Utilities.formatDate(d, Session.getScriptTimeZone(), f); }
 function userName_(email) { // 권한 관리 탭 구글 계정 → 이름
   if (!email) return '';
@@ -979,7 +979,7 @@ function buildHistoryView_() {
   try { sh.getRange(1, 1, Math.max(sh.getMaxRows(), 1), 6).breakApart(); } catch (err) {}
   sh.clear();
   if (sh.getMaxRows() < n + 5) sh.insertRowsAfter(sh.getMaxRows(), n + 5 - sh.getMaxRows());
-  sh.getRange(1, 1, n, 6).setValues(R.rows).setVerticalAlignment('middle').setFontSize(10).setWrap(true).setFontColor('#0f172a');
+  sh.getRange(1, 1, n, 6).setNumberFormat('@').setValues(R.rows).setVerticalAlignment('middle').setFontSize(10).setWrap(true).setFontColor('#0f172a');
   [115, 120, 150, 85, 400, 170].forEach((w, i) => sh.setColumnWidth(i + 1, w));
   sh.setFrozenRows(4); sh.setHiddenGridlines(true);
   try { // 필터 드롭다운 (B2 담당 팀 · D2 진행 단계 · B3 상태 · D3 사내 담당)
@@ -1019,7 +1019,8 @@ function recentHistCol_() {
   const out = keys.map((k) => {
     if (!k) return [''];
     const ev = (by[k] || []).slice().sort((a, b) => String(inqKey_(b[0])).localeCompare(String(inqKey_(a[0])))).slice(0, 3);
-    return [ev.map((e) => [dtxt_(e[0], 'MM-dd'), String(e[3] || ''), String(e[4] || ''), String(e[7] || '').slice(0, 30)].filter(Boolean).join(' · ')).join('\n')];
+    const cut = (t, m) => (t.length > m ? t.slice(0, m) + '…' : t);
+    return [ev.map((e) => [dtxt_(e[0], 'MM-dd'), String(e[3] || ''), String(e[4] || ''), e[5] ? '다음 조치 ' + dtxt_(e[5], 'MM-dd') : '', e[6] ? '회신 ' + dtxt_(e[6], 'MM-dd') : '', cut(String(e[7] || ''), 40)].filter(Boolean).join(' · ')).join('\n')];
   });
   sh.getRange(2, col, out.length, 1).setValues(out).setWrap(true).setVerticalAlignment('top').setFontSize(9);
 }
