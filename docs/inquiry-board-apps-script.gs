@@ -842,7 +842,7 @@ function userName_(email) { // 권한 관리 탭 구글 계정 → 이름
   try { const sh = ss_().getSheetByName(ACL_SHEET), c = cols_(sh); const hit = sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), sh.getLastColumn()).getValues().find((r) => String(r[c['구글 계정'] - 1]).toLowerCase() === email.toLowerCase()); if (hit && hit[c['이름'] - 1]) return String(hit[c['이름'] - 1]); } catch (err) {}
   return email.split('@')[0];
 }
-// 진행 이력 한 줄이 비어 있는지 (담당·단계·다음 조치·회신·내용 모두 없음) → 보기·최근 이력에서 뺌
+// 진행 이력 한 줄이 비어 있는지 (담당·단계·다음 조치·회신·내용 모두 없음) → 이력 보기·처리 이력 칸에서 뺌
 function histEmpty_(e) { return ![3, 4, 5, 6, 7].some((i) => String(e[i] || '').trim()); }
 // 문의 행 o(머리글→값)의 현재 상태를 진행 이력에 한 줄 기록
 function histAdd_(o, memo, by, via, replied) {
@@ -1086,17 +1086,18 @@ function viewStyle_(sh, R) {
   Object.keys(heights).forEach((r) => { try { sh.setRowHeight(Number(r), heights[r]); } catch (err) {} });
 }
 
-// 문의 탭 "최근 이력" 칸: 문의별 최근 진행 이력 3줄 (이력 보기 갱신 때 같이 갱신)
+// 문의 탭 "처리 이력" 칸: 문의별 전체 진행 이력, 최신 순 (이력 보기 갱신 때 같이 갱신). 예전 이름 "최근 이력" 칸이 있으면 이름만 바꿔 씀
 function recentHistCol_() {
   const sh = sheet_(), c = cols_(sh), n = sh.getLastRow(); if (n < 2) return;
-  let col = c['최근 이력'];
-  if (!col) { col = sh.getLastColumn() + 1; sh.getRange(1, col).setValue('최근 이력').setFontWeight('bold').setFontColor('#ffffff').setBackground('#1e3a8a').setWrap(true); sh.setColumnWidth(col, 320); }
+  let col = c['처리 이력'] || c['최근 이력'];
+  if (col && !c['처리 이력']) sh.getRange(1, col).setValue('처리 이력');
+  if (!col) { col = sh.getLastColumn() + 1; sh.getRange(1, col).setValue('처리 이력').setFontWeight('bold').setFontColor('#ffffff').setBackground('#1e3a8a').setWrap(true); sh.setColumnWidth(col, 320); }
   const hs = histSheet_(), hv = hs.getLastRow() < 2 ? [] : hs.getRange(2, 1, hs.getLastRow() - 1, HIST_LABELS.length).getValues(), by = {};
   hv.forEach((x) => { if (histEmpty_(x)) return; const k = inqKey_(x[1]); (by[k] = by[k] || []).push(x); });
   const keys = sh.getRange(2, c[FIELDS.time], n - 1, 1).getValues().map((r) => inqKey_(r[0]));
   const out = keys.map((k) => {
     if (!k) return [''];
-    const ev = (by[k] || []).slice().sort((a, b) => String(inqKey_(b[0])).localeCompare(String(inqKey_(a[0])))).slice(0, 3);
+    const ev = (by[k] || []).slice().sort((a, b) => String(inqKey_(b[0])).localeCompare(String(inqKey_(a[0])))); // 전체, 최신 순
     const cut = (t, m) => (t.length > m ? t.slice(0, m) + '…' : t);
     return [ev.map((e) => [dtxt_(e[0], 'MM-dd'), String(e[3] || ''), String(e[4] || ''), e[5] ? '다음 조치 ' + dtxt_(e[5], 'MM-dd') : '', e[6] ? '회신 ' + dtxt_(e[6], 'MM-dd') : '', cut(String(e[7] || ''), 40)].filter(Boolean).join(' · ')).join('\n')];
   });
