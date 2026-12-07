@@ -429,6 +429,20 @@ function downloadMail_(x) {
      '자료: ' + (d.title || d.file || ''), '관심 제품: ' + (d.product || ''), '담당 팀: ' + (d.team || ''), '받은 페이지: ' + (d.page || ''), '', '▶ 후속 연락 후 "다운로드 이력" 탭의 후속 상태를 바꿔 주세요', link].join('\n'));
 }
 
+// ── 사용 매뉴얼 링크: 설정 탭 운영 설정 "사용 매뉴얼 주소" (새 문의 알림 메일·메뉴에 표시) ──
+const CFG_MANUAL = '사용 매뉴얼 주소';
+function manualUrl_() { try { const u = String(cfg_()[CFG_MANUAL] || '').trim(); return /^https:\/\//.test(u) ? u : ''; } catch (err) { return ''; } }
+/** 메뉴 📋 문의 관리 → 📖 사용 매뉴얼 열기 */
+function 사용매뉴얼열기() {
+  const ui = SpreadsheetApp.getUi(), u = manualUrl_();
+  if (!u) { ui.alert('설정 탭 운영 설정 "사용 매뉴얼 주소"가 비어 있습니다.'); return; }
+  const q = JSON.stringify(u), a = u.replace(/"/g, '%22');
+  ui.showModalDialog(HtmlService.createHtmlOutput('<div style="font-family:sans-serif;font-size:14px;padding:6px">' +
+    '<a href="' + a + '" target="_blank" style="display:inline-block;background:#1d5fa8;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:bold">📖 사용 매뉴얼 열기 (새 창)</a>' +
+    '<p style="color:#666;font-size:12px">새 창이 자동으로 열리지 않으면 위 버튼을 누르세요.</p></div>' +
+    '<script>try{var w=window.open(' + q + ',"_blank");if(w)google.script.host.close();}catch(e){}</script>').setWidth(360).setHeight(130), '📖 사용 매뉴얼');
+}
+
 // ── 새 문의 알림: 담당 팀(설정 탭 알림 메일) + 관리자(NOTIFY_EMAIL) ──
 function newInquiryMail_(sh, c, r, reassign) {
   if (overCap_()) return;
@@ -442,7 +456,8 @@ function newInquiryMail_(sh, c, r, reassign) {
     '연락처: ' + (o[FIELDS.phone] || '(미기재)'), '이메일: ' + (o[FIELDS.email] || '(미기재)'),
     '유형: ' + (o[FIELDS.type] || ''), '제품 분류: ' + (o[FIELDS.category] || ''), '관심제품: ' + (o[FIELDS.product] || ''),
     ...(o[FIELDS.items] ? ['견적품목: ' + o[FIELDS.items]] : []), ...(o[FIELDS.qty] ? ['수량/납기: ' + o[FIELDS.qty]] : []), '', '내용:', String(o[FIELDS.message] || '').slice(0, 1500), '',
-    '▶ 담당자는 시트 "사내 담당"에 이름을 넣어 주세요 (접수 확인 시각 자동 기록)', '▶ 현황 탭에서 회사명을 누르면 해당 행으로 이동합니다', boardLink_()].join('\n');
+    '▶ 입력: 시트 상단 메뉴 📋 문의 관리 → 문의 상세 열기 (사내 담당·진행 단계·다음 조치일)', '▶ 현황 탭 (회사명을 누르면 해당 행으로 이동): ' + boardLink_(),
+    ...(manualUrl_() ? ['▶ 사용 매뉴얼: ' + manualUrl_()] : [])].join('\n');
   mail_(to, (reassign ? '[담당 재배정] ' : '[견적 문의] ') + (o[FIELDS.company] || '') + ' — ' + (team || '담당 팀 미지정') + ' · 회신 기한 ' + fmtD_(o[H.due]), body);
 }
 
@@ -862,7 +877,7 @@ button.p{background:#1e3a8a;color:#fff;border-color:#1e3a8a;font-weight:bold}
 <div class="btns"><button onclick="google.script.host.close()">닫기</button><button class="p" onclick="go()">지금 문의 상세 열기</button></div>
 <script>var busy=false;function go(){if(busy)return;busy=true;document.body.style.cursor="wait";google.script.run.withFailureHandler(function(){google.script.host.close()}).문의상세열기();}</script>
 </body></html>`;
-function onOpen() { try { SpreadsheetApp.getUi().createMenu('📋 문의 관리').addItem('문의 상세 열기 (선택한 행)', '문의상세열기').addItem('이력 보기 새로고침', '이력보기새로고침').addToUi(); } catch (err) {}
+function onOpen() { try { SpreadsheetApp.getUi().createMenu('📋 문의 관리').addItem('문의 상세 열기 (선택한 행)', '문의상세열기').addItem('이력 보기 새로고침', '이력보기새로고침').addSeparator().addItem('📖 사용 매뉴얼 열기', '사용매뉴얼열기').addToUi(); } catch (err) {}
   try { ss_().toast('문의 확인·입력은 상단 메뉴 📋 문의 관리 → 문의 상세 열기에서 해 주세요.', 'SMG 문의 접수', 10); } catch (err) {} }
 function 문의상세열기() {
   let key = '';
