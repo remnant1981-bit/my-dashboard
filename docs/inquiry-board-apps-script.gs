@@ -280,6 +280,7 @@ function doPost(e) {
       if (c[H.updated]) sh.getRange(r, c[H.updated]).setValue(now);
       newRow = upsertClient_(d, 'inquiry', now); clTeam_(d.company, catTeams_(catName_(d.category)));
       inq = { sh: sh, c: c, r: r };
+      try { const o0 = rowObj_(sh, c, r); histAdd_(o0, '홈페이지 ' + (String(o0[FIELDS.type] || '문의')) + ' 접수' + (o0[FIELDS.product] || o0[FIELDS.items] ? ' — ' + String(o0[FIELDS.items] || o0[FIELDS.product]).slice(0, 60) : ''), '', d.source === 'chat' ? '홈페이지 채팅' : '홈페이지'); } catch (err) {} // 진행 이력: 접수 기록
     }
   } finally { lock.releaseLock(); }
   if (inq) { try { newInquiryMail_(inq.sh, inq.c, inq.r); } catch (err) {} } // 담당 팀·관리자 알림
@@ -328,6 +329,7 @@ function doGet(e) {
 function onEdit(e) {
   if (!e || !e.range) return;
   const sh = e.range.getSheet(), name = sh.getName();
+  if (name === VIEW_SHEET) { const rr = e.range.getRow(), cc = e.range.getColumn(); if ((rr === 2 || rr === 3) && (cc === 2 || cc === 4)) { try { buildHistoryView_(); } catch (err) {} } return; }
   if ([SHEET, CL_SHEET, DL_SHEET].indexOf(name) < 0 || e.range.getRow() < 2) return;
   const who = (e.user && e.user.getEmail && e.user.getEmail()) || '';
   const multi = e.range.getNumRows() > 1 || e.range.getNumColumns() > 1;
@@ -788,6 +790,7 @@ function hourlyJob() {
   try { reassignWatch_(); } catch (err) {}
   try { sortClients_(); } catch (err) {}
   try { sortInquiries_(); } catch (err) {}
+  try { buildHistoryView_(); } catch (err) {} // 이력 보기 탭 (문의별 묶음)
   try { // 주간 보고: 월요일 설정 시각(기본 8시) 이후 첫 정시에 1번
     const wn = new Date(), wd = Utilities.formatDate(wn, Session.getScriptTimeZone(), 'yyyy-MM-dd'), wp = PropertiesService.getScriptProperties();
     if (wn.getDay() === 1 && wn.getHours() >= cfgNum_(WEEKLY_HOUR, 8, 0, 23) && wp.getProperty('LAST_WEEKLY') !== wd) { wp.setProperty('LAST_WEEKLY', wd); weeklyReportMail_(); }
@@ -856,7 +859,7 @@ button.p{background:#1e3a8a;color:#fff;border-color:#1e3a8a;font-weight:bold}
 <div class="btns"><button onclick="google.script.host.close()">닫기</button><button class="p" onclick="go()">지금 문의 상세 열기</button></div>
 <script>var busy=false;function go(){if(busy)return;busy=true;document.body.style.cursor="wait";google.script.run.withFailureHandler(function(){google.script.host.close()}).문의상세열기();}</script>
 </body></html>`;
-function onOpen() { try { SpreadsheetApp.getUi().createMenu('📋 문의 관리').addItem('문의 상세 열기 (선택한 행)', '문의상세열기').addToUi(); } catch (err) {}
+function onOpen() { try { SpreadsheetApp.getUi().createMenu('📋 문의 관리').addItem('문의 상세 열기 (선택한 행)', '문의상세열기').addItem('이력 보기 새로고침', '이력보기새로고침').addToUi(); } catch (err) {}
   try { ss_().toast('문의 확인·입력은 상단 메뉴 📋 문의 관리 → 문의 상세 열기에서 해 주세요.', 'SMG 문의 접수', 10); } catch (err) {} }
 function 문의상세열기() {
   let key = '';
@@ -914,10 +917,112 @@ function detailSave(p) {
     if (c[H.updated]) sh.getRange(r, c[H.updated]).setValue(new Date());
     histAdd_(o2, p.memo, by, '문의 상세', !repBefore && o2[H.replied] ? o2[H.replied] : '');
     SpreadsheetApp.flush();
+    try { buildHistoryView_(); } catch (err) {}
     return { msg: '저장했습니다 (' + (done.join('·') || '메모') + ')', list: detailInit().list, detail: detailGet(p.key) };
   } finally { lock.releaseLock(); }
 }
 
+
+// ── 이력 보기 탭: 진행 이력을 문의별로 묶어 보기 좋게 다시 그림 (보기 전용, 원본은 진행 이력 탭) ──
+// 진행 중(회신 기한 순) → 완료·해당 없음(최근 접수 순). 저장할 때·1시간마다·메뉴 "이력 보기 새로고침"으로 갱신
+const VIEW_SHEET = '이력 보기';
+function 이력보기새로고침() { buildHistoryView_(); try { ss_().toast('이력 보기 탭을 새로 그렸습니다.', '이력 보기', 4); } catch (err) {} }
+function historyViewRows_(flt) {
+  flt = flt || {};
+  const tz = Session.getScriptTimeZone(), d = detailRows_(), g = (r, h) => (d.c[h] ? r[d.c[h] - 1] : ''), today = new Date(); today.setHours(0, 0, 0, 0);
+  let inqs = d.v.filter((r) => String(g(r, FIELDS.company)).trim() && g(r, FIELDS.time)).map((r) => {
+    const v = inqView_(d.c, r), due = asDate_(g(r, H.due)), rep = asDate_(g(r, H.replied));
+    return Object.assign(v, { dueD: due, rep: rep, t: asDate_(g(r, FIELDS.time)), prod: String(g(r, FIELDS.category) || catName_(g(r, FIELDS.product)) || '') });
+  });
+  const late_ = (x) => x.dueD && x.dueD < today && !x.rep;
+  const pass = (x) => (!flt.team || teamsOf_(x.team).indexOf(flt.team) >= 0) && (!flt.stage || (x.stage || '신규') === flt.stage) && (!flt.owner || (flt.owner === '배정 예정' ? !x.owner : x.owner === flt.owner)) &&
+    (!flt.state || (flt.state === '진행 중' ? x.open : flt.state === '업데이트 필요' ? (x.open && late_(x)) : !x.open));
+  const all = inqs.length; inqs = inqs.filter(pass);
+  const openL = inqs.filter((x) => x.open).sort((a, b) => (a.dueD ? a.dueD.getTime() : 9e15) - (b.dueD ? b.dueD.getTime() : 9e15));
+  const doneL = inqs.filter((x) => !x.open).sort((a, b) => (b.t ? b.t.getTime() : 0) - (a.t ? a.t.getTime() : 0));
+  const hs = histSheet_(), hv = hs.getLastRow() < 2 ? [] : hs.getRange(2, 1, hs.getLastRow() - 1, HIST_LABELS.length).getValues(), by = {};
+  hv.forEach((x) => { const k = inqKey_(x[1]); (by[k] = by[k] || []).push(x); });
+  const f = (v, fm) => (v ? dtxt_(v, fm) : ''), rows = [], kinds = [];
+  const push = (r, k) => { rows.push(r); kinds.push(k); };
+  push(['진행 이력 보기  ·  문의별 묶음 (자동 생성 — 직접 수정하지 마세요. 입력은 📋 문의 관리 → 문의 상세)  ·  갱신 ' + Utilities.formatDate(new Date(), tz, 'MM-dd HH:mm'), '', '', '', '', ''], 'top');
+  push(['담당 팀', flt.team || '전체', '진행 단계', flt.stage || '전체', '▲ 필터: 칸을 눌러 고르면 바로 다시 그려집니다 (전체 = 해제) · 표시 ' + inqs.length + ' / ' + all + '건', ''], 'filter');
+  push(['상태', flt.state || '전체', '사내 담당', flt.owner || '전체', '', ''], 'filter');
+  push(['일시', '사내 담당', '진행 단계', '다음 조치일', '내용', '입력·경로'], 'head');
+  const block = (x, sec) => {
+    const late = x.dueD && x.dueD < today && !x.rep, st = x.open ? (late ? ((!x.owner || x.stage === '신규' || !x.stage) ? '진행 시 업데이트 요함' : '진행 중 · 업데이트 필요') : '진행 중') : (NA_STAGE.test(x.stage) ? '해당 없음' : '완료');
+    push(['■ ' + x.company + '   ·   ' + (x.prod || '제품 미정') + '   ·   ' + (x.owner || '담당자 배정 예정') + '   ·   ' + (x.stage || '신규') + '   ·   ' + st +
+      (x.dueD ? '   ·   회신 기한 ' + f(x.dueD, 'MM-dd') + (x.rep ? ' (회신 ' + f(x.rep, 'MM-dd') + ')' : '') : ''), '', '', '', '', ''], sec === 'open' ? (st.indexOf('업데이트') >= 0 ? 'title-warn' : 'title') : 'title-done');
+    const ev = (by[x.key] || []).slice().sort((a, b) => String(inqKey_(a[0])).localeCompare(String(inqKey_(b[0]))));
+    if (!ev.length) push(['', '', '', '', '(기록 없음)', ''], 'ev');
+    ev.forEach((e) => push(['   ' + f(e[0], 'MM-dd HH:mm'), String(e[3] || ''), String(e[4] || ''), e[5] ? f(e[5], 'MM-dd') : '', String(e[7] || '') + (e[6] ? (e[7] ? '  ' : '') + '[회신 ' + f(e[6], 'MM-dd') + ']' : ''), [e[8], e[9]].filter(Boolean).map(String).join(' · ')], 'ev'));
+    push(['', '', '', '', '', ''], 'gap');
+  };
+  if (openL.length) { push(['▼ 진행 중 ' + openL.length + '건 (회신 기한 순)', '', '', '', '', ''], 'sec'); openL.forEach((x) => block(x, 'open')); }
+  if (doneL.length) { push(['▼ 완료·해당 없음 ' + doneL.length + '건 (최근 접수 순)', '', '', '', '', ''], 'sec'); doneL.forEach((x) => block(x, 'done')); }
+  return { rows: rows, kinds: kinds };
+}
+function viewFilters_(sh) {
+  if (!sh || sh.getLastRow() < 3) return {};
+  const v = sh.getRange(2, 1, 2, 4).getDisplayValues(), z = (x) => (String(x || '').trim() === '전체' ? '' : String(x || '').trim());
+  return String(v[0][0]).trim() === '담당 팀' ? { team: z(v[0][1]), stage: z(v[0][3]), state: z(v[1][1]), owner: z(v[1][3]) } : {};
+}
+function buildHistoryView_() {
+  const ss = ss_();
+  let sh = ss.getSheetByName(VIEW_SHEET);
+  const R = historyViewRows_(viewFilters_(sh));
+  if (!sh) {
+    const h = ss.getSheetByName(HIST_SHEET); sh = ss.insertSheet(VIEW_SHEET, h ? h.getIndex() - 1 : ss.getNumSheets());
+    try { sh.protect().setDescription('이력 보기는 자동 생성 (입력은 📋 문의 관리 → 문의 상세)').setWarningOnly(true); } catch (err) {}
+    sh.setTabColor('#1e3a8a');
+  }
+  const n = R.rows.length;
+  try { sh.getRange(1, 1, Math.max(sh.getMaxRows(), 1), 6).breakApart(); } catch (err) {}
+  sh.clear();
+  if (sh.getMaxRows() < n + 5) sh.insertRowsAfter(sh.getMaxRows(), n + 5 - sh.getMaxRows());
+  sh.getRange(1, 1, n, 6).setValues(R.rows).setVerticalAlignment('middle').setFontSize(10).setWrap(true).setFontColor('#0f172a');
+  [115, 120, 150, 85, 400, 170].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  sh.setFrozenRows(4); sh.setHiddenGridlines(true);
+  try { // 필터 드롭다운 (B2 담당 팀 · D2 진행 단계 · B3 상태 · D3 사내 담당)
+    const set = ss.getSheetByName(SET_SHEET), col = (a1) => ['전체'].concat(set.getRange(a1).getValues().map((x) => String(x[0]).trim()).filter(Boolean));
+    const dv = (list) => SpreadsheetApp.newDataValidation().requireValueInList(list.filter((x, i, a) => a.indexOf(x) === i), true).setAllowInvalid(false).build();
+    sh.getRange('B2').setDataValidation(dv(col('I2:I12').concat(['관리자'])));
+    sh.getRange('D2').setDataValidation(dv(['전체', '신규'].concat(col('T2:T15').slice(1))));
+    sh.getRange('B3').setDataValidation(dv(['전체', '진행 중', '업데이트 필요', '완료·해당 없음']));
+    sh.getRange('D3').setDataValidation(dv(col('A2:A30').concat(['배정 예정'])));
+    sh.getRangeList(['A2', 'C2', 'A3', 'C3']).setFontWeight('bold').setFontColor('#1e3a8a').setHorizontalAlignment('right');
+    sh.getRangeList(['B2', 'D2', 'B3', 'D3']).setBackground('#fff7d6').setFontWeight('bold').setBorder(true, true, true, true, null, null, '#f59e0b', SpreadsheetApp.BorderStyle.SOLID);
+    sh.getRange('E2:F3').setFontColor('#64748b').setFontSize(9);
+  } catch (err) {}
+  try { recentHistCol_(); } catch (err) {}
+  const A1 = (r) => 'A' + r + ':F' + r, by = {};
+  R.kinds.forEach((k, i) => { (by[k] = by[k] || []).push(A1(i + 1)); });
+  const L = (k) => (by[k] && by[k].length ? sh.getRangeList(by[k]) : null);
+  let x;
+  if ((x = L('top'))) x.setFontWeight('bold').setFontSize(11).setFontColor('#ffffff').setBackground('#1e3a8a');
+  if ((x = L('head'))) x.setFontWeight('bold').setFontColor('#1e3a8a').setBackground('#e2e8f0');
+  if ((x = L('sec'))) x.setFontWeight('bold').setFontSize(11).setFontColor('#1e3a8a');
+  if ((x = L('title'))) x.setFontWeight('bold').setBackground('#e0e7ff');
+  if ((x = L('title-warn'))) x.setFontWeight('bold').setBackground('#fef3c7').setFontColor('#92400e');
+  if ((x = L('title-done'))) x.setFontWeight('bold').setBackground('#f1f5f9').setFontColor('#64748b');
+  if ((x = L('ev'))) x.setBorder(null, null, true, null, null, null, '#e2e8f0', SpreadsheetApp.BorderStyle.SOLID);
+  ['top', 'sec', 'title', 'title-warn', 'title-done'].forEach((k) => (by[k] || []).forEach((a) => { try { sh.getRange(a).merge(); } catch (err) {} }));
+}
+
+// 문의 탭 "최근 이력" 칸: 문의별 최근 진행 이력 3줄 (이력 보기 갱신 때 같이 갱신)
+function recentHistCol_() {
+  const sh = sheet_(), c = cols_(sh), n = sh.getLastRow(); if (n < 2) return;
+  let col = c['최근 이력'];
+  if (!col) { col = sh.getLastColumn() + 1; sh.getRange(1, col).setValue('최근 이력').setFontWeight('bold').setFontColor('#ffffff').setBackground('#1e3a8a').setWrap(true); sh.setColumnWidth(col, 320); }
+  const hs = histSheet_(), hv = hs.getLastRow() < 2 ? [] : hs.getRange(2, 1, hs.getLastRow() - 1, HIST_LABELS.length).getValues(), by = {};
+  hv.forEach((x) => { const k = inqKey_(x[1]); (by[k] = by[k] || []).push(x); });
+  const keys = sh.getRange(2, c[FIELDS.time], n - 1, 1).getValues().map((r) => inqKey_(r[0]));
+  const out = keys.map((k) => {
+    if (!k) return [''];
+    const ev = (by[k] || []).slice().sort((a, b) => String(inqKey_(b[0])).localeCompare(String(inqKey_(a[0])))).slice(0, 3);
+    return [ev.map((e) => [dtxt_(e[0], 'MM-dd'), String(e[3] || ''), String(e[4] || ''), String(e[7] || '').slice(0, 30)].filter(Boolean).join(' · ')).join('\n')];
+  });
+  sh.getRange(2, col, out.length, 1).setValues(out).setWrap(true).setVerticalAlignment('top').setFontSize(9);
+}
 // 문의 상세 창 화면 (HTML). 수정 시 저장소 docs/inquiry-board-apps-script.gs 에서
 const DETAIL_HTML = String.raw`<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><base target="_top">
