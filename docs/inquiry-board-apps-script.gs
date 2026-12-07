@@ -817,8 +817,11 @@ function userName_(email) { // 권한 관리 탭 구글 계정 → 이름
   try { const sh = ss_().getSheetByName(ACL_SHEET), c = cols_(sh); const hit = sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), sh.getLastColumn()).getValues().find((r) => String(r[c['구글 계정'] - 1]).toLowerCase() === email.toLowerCase()); if (hit && hit[c['이름'] - 1]) return String(hit[c['이름'] - 1]); } catch (err) {}
   return email.split('@')[0];
 }
+// 진행 이력 한 줄이 비어 있는지 (담당·단계·다음 조치·회신·내용 모두 없음) → 보기·최근 이력에서 뺌
+function histEmpty_(e) { return ![3, 4, 5, 6, 7].some((i) => String(e[i] || '').trim()); }
 // 문의 행 o(머리글→값)의 현재 상태를 진행 이력에 한 줄 기록
 function histAdd_(o, memo, by, via, replied) {
+  if (!String(o[FIELDS.company] || '').trim() || ![o[H.owner], o[H.stage], o[H.next], replied, memo].some((v) => String(v || '').trim())) return; // 빈 행·내용 없는 수정은 기록 안 함
   histSheet_().appendRow([Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'), inqKey_(o[FIELDS.time]), String(o[FIELDS.company] || ''),
     String(o[H.owner] || ''), String(o[H.stage] || ''), o[H.next] ? dtxt_(o[H.next]) : '', replied ? dtxt_(replied) : '', memo || '', by || '', via]);
 }
@@ -941,7 +944,7 @@ function historyViewRows_(flt) {
   const openL = inqs.filter((x) => x.open).sort((a, b) => (a.dueD ? a.dueD.getTime() : 9e15) - (b.dueD ? b.dueD.getTime() : 9e15));
   const doneL = inqs.filter((x) => !x.open).sort((a, b) => (b.t ? b.t.getTime() : 0) - (a.t ? a.t.getTime() : 0));
   const hs = histSheet_(), hv = hs.getLastRow() < 2 ? [] : hs.getRange(2, 1, hs.getLastRow() - 1, HIST_LABELS.length).getValues(), by = {};
-  hv.forEach((x) => { const k = inqKey_(x[1]); (by[k] = by[k] || []).push(x); });
+  hv.forEach((x) => { if (histEmpty_(x)) return; const k = inqKey_(x[1]); (by[k] = by[k] || []).push(x); });
   const f = (v, fm) => (v ? dtxt_(v, fm) : ''), rows = [], kinds = [];
   const push = (r, k) => { rows.push(r); kinds.push(k); };
   push(['진행 이력 보기  ·  문의별 묶음 (자동 생성 — 직접 수정하지 마세요. 입력은 📋 문의 관리 → 문의 상세)  ·  갱신 ' + Utilities.formatDate(new Date(), tz, 'MM-dd HH:mm'), '', '', '', '', ''], 'top');
@@ -1014,7 +1017,7 @@ function recentHistCol_() {
   let col = c['최근 이력'];
   if (!col) { col = sh.getLastColumn() + 1; sh.getRange(1, col).setValue('최근 이력').setFontWeight('bold').setFontColor('#ffffff').setBackground('#1e3a8a').setWrap(true); sh.setColumnWidth(col, 320); }
   const hs = histSheet_(), hv = hs.getLastRow() < 2 ? [] : hs.getRange(2, 1, hs.getLastRow() - 1, HIST_LABELS.length).getValues(), by = {};
-  hv.forEach((x) => { const k = inqKey_(x[1]); (by[k] = by[k] || []).push(x); });
+  hv.forEach((x) => { if (histEmpty_(x)) return; const k = inqKey_(x[1]); (by[k] = by[k] || []).push(x); });
   const keys = sh.getRange(2, c[FIELDS.time], n - 1, 1).getValues().map((r) => inqKey_(r[0]));
   const out = keys.map((k) => {
     if (!k) return [''];
