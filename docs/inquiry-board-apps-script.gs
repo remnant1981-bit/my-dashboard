@@ -824,10 +824,35 @@ const DETAIL_FIELDS = [FIELDS.category, FIELDS.status, H.owner, H.stage, H.next,
 function detailNudge_() {
   try {
     const uc = CacheService.getUserCache(); if (uc.get('detail_nudge')) return; uc.put('detail_nudge', '1', 1800);
-    SpreadsheetApp.getUi().alert('문의 입력은 "문의 관리"에서 해 주세요',
-      '상단 메뉴 📋 문의 관리 → 문의 상세 열기에서 사내 담당·진행 단계·다음 조치일·진행 내용을 입력하면\n진행 이력이 건별로 쌓이고 자동 처리(회신일·상태)도 함께 됩니다.\n\n방금 입력한 값은 그대로 저장되었고 진행 이력에도 기록되었습니다.\n(휴대폰 앱에서는 문의 탭에 직접 입력해도 됩니다)', SpreadsheetApp.getUi().ButtonSet.OK);
-  } catch (err) { try { ss_().toast('문의 입력은 상단 메뉴 📋 문의 관리 → 문의 상세 열기에서 해 주세요.', '안내', 8); } catch (e) {} }
+  } catch (err) {}
+  try { SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(NUDGE_HTML).setWidth(640).setHeight(440), '문의 입력 안내'); return; } catch (err) {}
+  try { SpreadsheetApp.getUi().alert('문의 입력은 상단 메뉴 「📋 문의 관리」에서 해 주세요', '상단 메뉴줄 맨 오른쪽 「📋 문의 관리」 → 「문의 상세 열기」\n\n방금 입력한 값은 그대로 저장되었고 진행 이력에도 기록되었습니다.', SpreadsheetApp.getUi().ButtonSet.OK); return; } catch (err) {}
+  try { ss_().toast('문의 입력은 상단 메뉴 📋 문의 관리 → 문의 상세 열기에서 해 주세요.', '안내', 10); } catch (err) {}
 }
+// 안내 창: 상단 메뉴줄을 그려 「📋 문의 관리」 위치를 강조
+const NUDGE_HTML = String.raw`<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;font-family:'Malgun Gothic','Noto Sans KR',sans-serif;color:#0f172a;padding:14px 18px}
+h1{font-size:20px;margin:0 0 6px;color:#1e3a8a}.sub{font-size:13px;color:#475569;margin-bottom:14px}
+.bar{display:flex;align-items:center;gap:2px;background:#f1f3f4;border:1px solid #dadce0;border-radius:8px;padding:8px 10px;font-size:12.5px;color:#3c4043;position:relative;flex-wrap:nowrap}
+.bar span{padding:4px 5px;white-space:nowrap}.bar .hit{margin-left:6px;background:#fde68a;border:2px solid #f59e0b;border-radius:6px;font-weight:bold;color:#92400e;font-size:15px;padding:6px 10px;box-shadow:0 0 0 4px rgba(245,158,11,.25);animation:p 1.2s ease-in-out infinite}
+@keyframes p{50%{box-shadow:0 0 0 9px rgba(245,158,11,.15)}}
+.arrow{text-align:right;font-size:13px;color:#b45309;font-weight:bold;margin:6px 4px 0}
+.drop{margin:4px 0 0 auto;width:250px;border:1px solid #dadce0;border-radius:6px;box-shadow:0 2px 6px rgba(0,0,0,.15);font-size:13.5px;padding:8px 12px;background:#fff}
+.drop b{background:#e8f0fe;padding:3px 6px;border-radius:4px}
+ol{font-size:13.5px;line-height:1.7;margin:14px 0 6px;padding-left:20px}.note{font-size:12px;color:#64748b}
+.btns{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+button{font:inherit;font-size:13.5px;border-radius:6px;padding:8px 16px;cursor:pointer;border:1px solid #cbd5e1;background:#fff}
+button.p{background:#1e3a8a;color:#fff;border-color:#1e3a8a;font-weight:bold}
+</style></head><body>
+<h1>문의 입력은 「📋 문의 관리」에서 해 주세요</h1>
+<div class="sub">담당 지정·진행 단계·다음 조치일·진행 내용을 한 화면에서 입력하고, 진행 이력이 건별로 쌓입니다.</div>
+<div class="bar"><span>파일</span><span>수정</span><span>보기</span><span>삽입</span><span>서식</span><span>데이터</span><span>도구</span><span>확장 프로그램</span><span>도움말</span><span class="hit">📋 문의 관리</span></div>
+<div class="arrow">▲ 시트 맨 위 메뉴줄 맨 오른쪽</div>
+<div class="drop"><b>문의 상세 열기 (선택한 행)</b></div>
+<ol><li>문의 탭(또는 현황 탭)에서 해당 문의 행을 클릭</li><li>상단 <b>📋 문의 관리</b> → <b>문의 상세 열기</b></li><li>사내 담당 · 진행 단계 · 다음 조치일 · 내용 입력 후 <b>저장</b></li></ol>
+<div class="note">방금 문의 탭에 입력한 값은 그대로 저장되었고 진행 이력에도 기록되었습니다. 휴대폰 앱에서는 문의 탭에 직접 입력해도 됩니다.</div>
+<div class="btns"><button onclick="google.script.host.close()">닫기</button><button class="p" onclick="this.disabled=true;google.script.run.withFailureHandler(function(){google.script.host.close()}).문의상세열기()">지금 문의 상세 열기</button></div>
+</body></html>`;
 function onOpen() { try { SpreadsheetApp.getUi().createMenu('📋 문의 관리').addItem('문의 상세 열기 (선택한 행)', '문의상세열기').addToUi(); } catch (err) {}
   try { ss_().toast('문의 확인·입력은 상단 메뉴 📋 문의 관리 → 문의 상세 열기에서 해 주세요.', 'SMG 문의 접수', 10); } catch (err) {} }
 function 문의상세열기() {
