@@ -352,9 +352,10 @@ function onEdit(e) {
   if (!multi && head === FIELDS.category && String(e.value || '') !== String(e.oldValue || '') && o[FIELDS.status] !== '완료') e.range.setNote(REASSIGN_NOTE + ' (' + (e.oldValue || '없음') + ' → ' + (e.value || '없음') + ')');
   const repBefore = head === H.replied ? '' : o[H.replied];
   const histHook = () => { if (multi || HIST_FIELDS.indexOf(head) < 0) return; try { const o2 = rowObj_(sh, c, r); histAdd_(o2, head === H.memo ? String(e.value || '') : '', userName_(who), '문의 탭 직접', !repBefore && o2[H.replied] ? o2[H.replied] : ''); } catch (err) {} };
-  if (!multi && e.value && head === H.stage && NA_STAGE.test(e.value)) { closeNA_(sh, c, r, o, who); histHook(); return; }
+  if (!multi && e.value && head === H.stage && NA_STAGE.test(e.value)) { closeNA_(sh, c, r, o, who); histHook(); detailNudge_(); return; }
   if (!multi && e.value && (head === H.replied || head === H.stage)) autoReplied_(sh, c, r, o, who, head === H.stage && repliedStages_().indexOf(e.value) >= 0, head === H.stage);
   histHook();
+  if (!multi && DETAIL_FIELDS.indexOf(head) >= 0) detailNudge_();
   if (c[H.updated] && e.range.getColumn() !== c[H.updated]) sh.getRange(r, c[H.updated], e.range.getNumRows(), 1).setValue(new Date());
 }
 
@@ -818,7 +819,17 @@ function histAdd_(o, memo, by, via, replied) {
   histSheet_().appendRow([Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'), inqKey_(o[FIELDS.time]), String(o[FIELDS.company] || ''),
     String(o[H.owner] || ''), String(o[H.stage] || ''), o[H.next] ? dtxt_(o[H.next]) : '', replied ? dtxt_(replied) : '', memo || '', by || '', via]);
 }
-function onOpen() { try { SpreadsheetApp.getUi().createMenu('📋 문의 관리').addItem('문의 상세 열기 (선택한 행)', '문의상세열기').addToUi(); } catch (err) {} }
+// 문의 탭에서 담당자 입력 칸을 직접 고치면 "📋 문의 관리 → 문의 상세"를 쓰도록 팝업 안내 (입력한 값은 그대로 저장·이력 기록, 사람마다 30분에 1번)
+const DETAIL_FIELDS = [FIELDS.category, FIELDS.status, H.owner, H.stage, H.next, H.replied, H.memo, '대응 구분'];
+function detailNudge_() {
+  try {
+    const uc = CacheService.getUserCache(); if (uc.get('detail_nudge')) return; uc.put('detail_nudge', '1', 1800);
+    SpreadsheetApp.getUi().alert('문의 입력은 "문의 관리"에서 해 주세요',
+      '상단 메뉴 📋 문의 관리 → 문의 상세 열기에서 사내 담당·진행 단계·다음 조치일·진행 내용을 입력하면\n진행 이력이 건별로 쌓이고 자동 처리(회신일·상태)도 함께 됩니다.\n\n방금 입력한 값은 그대로 저장되었고 진행 이력에도 기록되었습니다.\n(휴대폰 앱에서는 문의 탭에 직접 입력해도 됩니다)', SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (err) { try { ss_().toast('문의 입력은 상단 메뉴 📋 문의 관리 → 문의 상세 열기에서 해 주세요.', '안내', 8); } catch (e) {} }
+}
+function onOpen() { try { SpreadsheetApp.getUi().createMenu('📋 문의 관리').addItem('문의 상세 열기 (선택한 행)', '문의상세열기').addToUi(); } catch (err) {}
+  try { ss_().toast('문의 확인·입력은 상단 메뉴 📋 문의 관리 → 문의 상세 열기에서 해 주세요.', 'SMG 문의 접수', 10); } catch (err) {} }
 function 문의상세열기() {
   let key = '';
   try {
