@@ -340,6 +340,16 @@ function onEdit(e) {
     return;
   }
   const c = cols_(sh), r = e.range.getRow(), o = rowObj_(sh, c, r);
+  // 진행 입력 칸(사내 담당·진행 단계·다음 조치일·회신일·처리 메모)은 PC의 📋 문의 관리 → 문의 상세에서만 입력 (휴대폰·직접 입력은 되돌림, 시트 소유자 제외)
+  if (!multi && LOCK_FIELDS.indexOf(head) >= 0 && !isOwner_(who)) {
+    const ov = e.oldValue;
+    if (ov === undefined || ov === '') e.range.clearContent();
+    else if ((head === H.next || head === H.replied) && /^\d+(\.\d+)?$/.test(String(ov))) { const d = new Date(1899, 11, 30); d.setDate(d.getDate() + Math.floor(Number(ov))); e.range.setValue(d); }
+    else e.range.setValue(ov);
+    log_(name, e.range.getA1Notation(), o[FIELDS.company], head, ov, e.value, who, '직접 입력 차단 (문의 상세에서 입력)');
+    detailNudge_(true);
+    return;
+  }
   if (!multi && head === FIELDS.status && e.value) {
     const err = statusRule_(o, e.value);
     if (err) {
@@ -840,14 +850,17 @@ function histAdd_(o, memo, by, via, replied) {
   histSheet_().appendRow([Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'), inqKey_(o[FIELDS.time]), String(o[FIELDS.company] || ''),
     String(o[H.owner] || ''), String(o[H.stage] || ''), o[H.next] ? dtxt_(o[H.next]) : '', replied ? dtxt_(replied) : '', memo || '', by || '', via]);
 }
-// 문의 탭에서 담당자 입력 칸을 직접 고치면 "📋 문의 관리 → 문의 상세"를 쓰도록 팝업 안내 (입력한 값은 그대로 저장·이력 기록, 사람마다 30분에 1번)
+// 문의 탭에서 진행 입력 칸을 직접 고치면 값을 되돌리고 "📋 문의 관리 → 문의 상세"를 쓰도록 팝업 안내 (휴대폰 포함, 시트 소유자 제외)
 const DETAIL_FIELDS = [FIELDS.category, FIELDS.status, H.owner, H.stage, H.next, H.replied, H.memo, '대응 구분'];
-function detailNudge_() {
+const LOCK_FIELDS = [H.owner, H.stage, H.next, H.replied, H.memo]; // 문의 상세에서만 입력 (직접 입력은 되돌림)
+function isOwner_(email) { try { const ow = ss_().getOwner(); return !!email && !!ow && ow.getEmail().toLowerCase() === String(email).toLowerCase(); } catch (err) { return false; } }
+function detailNudge_(blocked) {
+  try { if (blocked) ss_().toast('입력이 되돌려졌습니다. PC에서 📋 문의 관리 → 문의 상세 열기로 입력해 주세요.', '직접 입력 불가', 10); } catch (err) {}
   try {
-    const uc = CacheService.getUserCache(); if (uc.get('detail_nudge')) return; uc.put('detail_nudge', '1', 1800);
+    const uc = CacheService.getUserCache(); if (uc.get('detail_nudge')) return; uc.put('detail_nudge', '1', blocked ? 300 : 1800);
   } catch (err) {}
   try { SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(NUDGE_HTML).setWidth(640).setHeight(500), '문의 입력 안내'); return; } catch (err) {}
-  try { SpreadsheetApp.getUi().alert('문의 입력은 상단 메뉴 「📋 문의 관리」에서 해 주세요', '상단 메뉴줄 맨 오른쪽 「📋 문의 관리」 → 「문의 상세 열기」\n\n방금 입력한 값은 그대로 저장되었고 진행 이력에도 기록되었습니다.', SpreadsheetApp.getUi().ButtonSet.OK); return; } catch (err) {}
+  try { SpreadsheetApp.getUi().alert('문의 입력은 상단 메뉴 「📋 문의 관리」에서 해 주세요', '상단 메뉴줄 맨 오른쪽 「📋 문의 관리」 → 「문의 상세 열기」\n\n문의 탭에 직접 입력한 값은 되돌려졌습니다. (휴대폰에서는 조회만 가능)', SpreadsheetApp.getUi().ButtonSet.OK); return; } catch (err) {}
   try { ss_().toast('문의 입력은 상단 메뉴 📋 문의 관리 → 문의 상세 열기에서 해 주세요.', '안내', 10); } catch (err) {}
 }
 // 안내 창: 상단 메뉴줄을 그려 「📋 문의 관리」 위치를 강조
@@ -871,9 +884,9 @@ button.p{background:#1e3a8a;color:#fff;border-color:#1e3a8a;font-weight:bold}
 <div class="bar"><span>파일</span><span>수정</span><span>보기</span><span>삽입</span><span>서식</span><span>데이터</span><span>도구</span><span>확장 프로그램</span><span>도움말</span><span class="hit go" onclick="go()" title="눌러서 바로 열기">📋 문의 관리</span></div>
 <div class="arrow">▲ 시트 맨 위 메뉴줄 맨 오른쪽</div>
 <div class="drop go" onclick="go()" title="눌러서 바로 열기"><b>문의 상세 열기 (선택한 행)</b></div>
-<a class="link" href="#" onclick="go();return false">▶ 여기를 누르면 방금 입력한 문의의 상세 창이 바로 열립니다</a>
+<a class="link" href="#" onclick="go();return false">▶ 여기를 누르면 이 문의의 상세 창이 바로 열립니다</a>
 <ol><li>문의 탭(또는 현황 탭)에서 해당 문의 행을 클릭</li><li>상단 <b>📋 문의 관리</b> → <b>문의 상세 열기</b></li><li>사내 담당 · 진행 단계 · 다음 조치일 · 내용 입력 후 <b>저장</b></li></ol>
-<div class="note">방금 문의 탭에 입력한 값은 그대로 저장되었고 진행 이력에도 기록되었습니다. 휴대폰 앱에서는 문의 탭에 직접 입력해도 됩니다.</div>
+<div class="note">문의 탭에 직접 입력한 값은 <b>되돌려졌습니다</b>. 진행 입력은 PC의 문의 상세 창에서만 할 수 있습니다 (휴대폰 앱은 조회만 가능).</div>
 <div class="btns"><button onclick="google.script.host.close()">닫기</button><button class="p" onclick="go()">지금 문의 상세 열기</button></div>
 <script>var busy=false;function go(){if(busy)return;busy=true;document.body.style.cursor="wait";google.script.run.withFailureHandler(function(){google.script.host.close()}).문의상세열기();}</script>
 </body></html>`;
