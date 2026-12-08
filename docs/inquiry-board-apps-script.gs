@@ -340,6 +340,16 @@ function onEdit(e) {
     return;
   }
   const c = cols_(sh), r = e.range.getRow(), o = rowObj_(sh, c, r);
+  // 진행 입력 칸(사내 담당·진행 단계·다음 조치일·회신일·처리 메모)은 PC의 📋 문의 관리 → 문의 상세에서만 입력 (휴대폰·직접 입력은 되돌림, 시트 소유자 제외)
+  if (!multi && LOCK_FIELDS.indexOf(head) >= 0 && !isOwner_(who)) {
+    const ov = e.oldValue;
+    if (ov === undefined || ov === '') e.range.clearContent();
+    else if ((head === H.next || head === H.replied) && /^\d+(\.\d+)?$/.test(String(ov))) { const d = new Date(1899, 11, 30); d.setDate(d.getDate() + Math.floor(Number(ov))); e.range.setValue(d); }
+    else e.range.setValue(ov);
+    log_(name, e.range.getA1Notation(), o[FIELDS.company], head, ov, e.value, who, '직접 입력 차단 (문의 상세에서 입력)');
+    detailNudge_(true);
+    return;
+  }
   if (!multi && head === FIELDS.status && e.value) {
     const err = statusRule_(o, e.value);
     if (err) {
@@ -429,6 +439,20 @@ function downloadMail_(x) {
      '자료: ' + (d.title || d.file || ''), '관심 제품: ' + (d.product || ''), '담당 팀: ' + (d.team || ''), '받은 페이지: ' + (d.page || ''), '', '▶ 후속 연락 후 "다운로드 이력" 탭의 후속 상태를 바꿔 주세요', link].join('\n'));
 }
 
+// ── 사용 매뉴얼 링크: 설정 탭 운영 설정 "사용 매뉴얼 주소" (새 문의 알림 메일·메뉴에 표시) ──
+const CFG_MANUAL = '사용 매뉴얼 주소';
+function manualUrl_() { try { const u = String(cfg_()[CFG_MANUAL] || '').trim(); return /^https:\/\//.test(u) ? u : ''; } catch (err) { return ''; } }
+/** 메뉴 📋 문의 관리 → 📖 사용 매뉴얼 열기 */
+function 사용매뉴얼열기() {
+  const ui = SpreadsheetApp.getUi(), u = manualUrl_();
+  if (!u) { ui.alert('설정 탭 운영 설정 "사용 매뉴얼 주소"가 비어 있습니다.'); return; }
+  const q = JSON.stringify(u), a = u.replace(/"/g, '%22');
+  ui.showModalDialog(HtmlService.createHtmlOutput('<div style="font-family:sans-serif;font-size:14px;padding:6px">' +
+    '<a href="' + a + '" target="_blank" style="display:inline-block;background:#1d5fa8;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:bold">📖 사용 매뉴얼 열기 (새 창)</a>' +
+    '<p style="color:#666;font-size:12px">새 창이 자동으로 열리지 않으면 위 버튼을 누르세요.</p></div>' +
+    '<script>try{var w=window.open(' + q + ',"_blank");if(w)google.script.host.close();}catch(e){}</script>').setWidth(360).setHeight(130), '📖 사용 매뉴얼');
+}
+
 // ── 새 문의 알림: 담당 팀(설정 탭 알림 메일) + 관리자(NOTIFY_EMAIL) ──
 function newInquiryMail_(sh, c, r, reassign) {
   if (overCap_()) return;
@@ -442,7 +466,8 @@ function newInquiryMail_(sh, c, r, reassign) {
     '연락처: ' + (o[FIELDS.phone] || '(미기재)'), '이메일: ' + (o[FIELDS.email] || '(미기재)'),
     '유형: ' + (o[FIELDS.type] || ''), '제품 분류: ' + (o[FIELDS.category] || ''), '관심제품: ' + (o[FIELDS.product] || ''),
     ...(o[FIELDS.items] ? ['견적품목: ' + o[FIELDS.items]] : []), ...(o[FIELDS.qty] ? ['수량/납기: ' + o[FIELDS.qty]] : []), '', '내용:', String(o[FIELDS.message] || '').slice(0, 1500), '',
-    '▶ 담당자는 시트 "사내 담당"에 이름을 넣어 주세요 (접수 확인 시각 자동 기록)', '▶ 현황 탭에서 회사명을 누르면 해당 행으로 이동합니다', boardLink_()].join('\n');
+    '▶ 입력: 시트 상단 메뉴 📋 문의 관리 → 문의 상세 열기 (사내 담당·진행 단계·다음 조치일)', '▶ 현황 탭 (회사명을 누르면 해당 행으로 이동): ' + boardLink_(),
+    ...(manualUrl_() ? ['▶ 사용 매뉴얼: ' + manualUrl_()] : [])].join('\n');
   mail_(to, (reassign ? '[담당 재배정] ' : '[견적 문의] ') + (o[FIELDS.company] || '') + ' — ' + (team || '담당 팀 미지정') + ' · 회신 기한 ' + fmtD_(o[H.due]), body);
 }
 
@@ -817,19 +842,25 @@ function userName_(email) { // 권한 관리 탭 구글 계정 → 이름
   try { const sh = ss_().getSheetByName(ACL_SHEET), c = cols_(sh); const hit = sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), sh.getLastColumn()).getValues().find((r) => String(r[c['구글 계정'] - 1]).toLowerCase() === email.toLowerCase()); if (hit && hit[c['이름'] - 1]) return String(hit[c['이름'] - 1]); } catch (err) {}
   return email.split('@')[0];
 }
+// 진행 이력 한 줄이 비어 있는지 (담당·단계·다음 조치·회신·내용 모두 없음) → 이력 보기·처리 이력 칸에서 뺌
+function histEmpty_(e) { return ![3, 4, 5, 6, 7].some((i) => String(e[i] || '').trim()); }
 // 문의 행 o(머리글→값)의 현재 상태를 진행 이력에 한 줄 기록
 function histAdd_(o, memo, by, via, replied) {
+  if (!String(o[FIELDS.company] || '').trim() || ![o[H.owner], o[H.stage], o[H.next], replied, memo].some((v) => String(v || '').trim())) return; // 빈 행·내용 없는 수정은 기록 안 함
   histSheet_().appendRow([Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'), inqKey_(o[FIELDS.time]), String(o[FIELDS.company] || ''),
     String(o[H.owner] || ''), String(o[H.stage] || ''), o[H.next] ? dtxt_(o[H.next]) : '', replied ? dtxt_(replied) : '', memo || '', by || '', via]);
 }
-// 문의 탭에서 담당자 입력 칸을 직접 고치면 "📋 문의 관리 → 문의 상세"를 쓰도록 팝업 안내 (입력한 값은 그대로 저장·이력 기록, 사람마다 30분에 1번)
+// 문의 탭에서 진행 입력 칸을 직접 고치면 값을 되돌리고 "📋 문의 관리 → 문의 상세"를 쓰도록 팝업 안내 (휴대폰 포함, 시트 소유자 제외)
 const DETAIL_FIELDS = [FIELDS.category, FIELDS.status, H.owner, H.stage, H.next, H.replied, H.memo, '대응 구분'];
-function detailNudge_() {
+const LOCK_FIELDS = [H.owner, H.stage, H.next, H.replied, H.memo]; // 문의 상세에서만 입력 (직접 입력은 되돌림)
+function isOwner_(email) { try { const ow = ss_().getOwner(); return !!email && !!ow && ow.getEmail().toLowerCase() === String(email).toLowerCase(); } catch (err) { return false; } }
+function detailNudge_(blocked) {
+  try { if (blocked) ss_().toast('입력이 되돌려졌습니다. PC에서 📋 문의 관리 → 문의 상세 열기로 입력해 주세요.', '직접 입력 불가', 10); } catch (err) {}
   try {
-    const uc = CacheService.getUserCache(); if (uc.get('detail_nudge')) return; uc.put('detail_nudge', '1', 1800);
+    const uc = CacheService.getUserCache(); if (uc.get('detail_nudge')) return; uc.put('detail_nudge', '1', blocked ? 300 : 1800);
   } catch (err) {}
   try { SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(NUDGE_HTML).setWidth(640).setHeight(500), '문의 입력 안내'); return; } catch (err) {}
-  try { SpreadsheetApp.getUi().alert('문의 입력은 상단 메뉴 「📋 문의 관리」에서 해 주세요', '상단 메뉴줄 맨 오른쪽 「📋 문의 관리」 → 「문의 상세 열기」\n\n방금 입력한 값은 그대로 저장되었고 진행 이력에도 기록되었습니다.', SpreadsheetApp.getUi().ButtonSet.OK); return; } catch (err) {}
+  try { SpreadsheetApp.getUi().alert('문의 입력은 상단 메뉴 「📋 문의 관리」에서 해 주세요', '상단 메뉴줄 맨 오른쪽 「📋 문의 관리」 → 「문의 상세 열기」\n\n문의 탭에 직접 입력한 값은 되돌려졌습니다. (휴대폰에서는 조회만 가능)', SpreadsheetApp.getUi().ButtonSet.OK); return; } catch (err) {}
   try { ss_().toast('문의 입력은 상단 메뉴 📋 문의 관리 → 문의 상세 열기에서 해 주세요.', '안내', 10); } catch (err) {}
 }
 // 안내 창: 상단 메뉴줄을 그려 「📋 문의 관리」 위치를 강조
@@ -853,13 +884,13 @@ button.p{background:#1e3a8a;color:#fff;border-color:#1e3a8a;font-weight:bold}
 <div class="bar"><span>파일</span><span>수정</span><span>보기</span><span>삽입</span><span>서식</span><span>데이터</span><span>도구</span><span>확장 프로그램</span><span>도움말</span><span class="hit go" onclick="go()" title="눌러서 바로 열기">📋 문의 관리</span></div>
 <div class="arrow">▲ 시트 맨 위 메뉴줄 맨 오른쪽</div>
 <div class="drop go" onclick="go()" title="눌러서 바로 열기"><b>문의 상세 열기 (선택한 행)</b></div>
-<a class="link" href="#" onclick="go();return false">▶ 여기를 누르면 방금 입력한 문의의 상세 창이 바로 열립니다</a>
+<a class="link" href="#" onclick="go();return false">▶ 여기를 누르면 이 문의의 상세 창이 바로 열립니다</a>
 <ol><li>문의 탭(또는 현황 탭)에서 해당 문의 행을 클릭</li><li>상단 <b>📋 문의 관리</b> → <b>문의 상세 열기</b></li><li>사내 담당 · 진행 단계 · 다음 조치일 · 내용 입력 후 <b>저장</b></li></ol>
-<div class="note">방금 문의 탭에 입력한 값은 그대로 저장되었고 진행 이력에도 기록되었습니다. 휴대폰 앱에서는 문의 탭에 직접 입력해도 됩니다.</div>
+<div class="note">문의 탭에 직접 입력한 값은 <b>되돌려졌습니다</b>. 진행 입력은 PC의 문의 상세 창에서만 할 수 있습니다 (휴대폰 앱은 조회만 가능).</div>
 <div class="btns"><button onclick="google.script.host.close()">닫기</button><button class="p" onclick="go()">지금 문의 상세 열기</button></div>
 <script>var busy=false;function go(){if(busy)return;busy=true;document.body.style.cursor="wait";google.script.run.withFailureHandler(function(){google.script.host.close()}).문의상세열기();}</script>
 </body></html>`;
-function onOpen() { try { SpreadsheetApp.getUi().createMenu('📋 문의 관리').addItem('문의 상세 열기 (선택한 행)', '문의상세열기').addItem('이력 보기 새로고침', '이력보기새로고침').addToUi(); } catch (err) {}
+function onOpen() { try { SpreadsheetApp.getUi().createMenu('📋 문의 관리').addItem('문의 상세 열기 (선택한 행)', '문의상세열기').addItem('이력 보기 새로고침', '이력보기새로고침').addSeparator().addItem('📖 사용 매뉴얼 열기', '사용매뉴얼열기').addToUi(); } catch (err) {}
   try { ss_().toast('문의 확인·입력은 상단 메뉴 📋 문의 관리 → 문의 상세 열기에서 해 주세요.', 'SMG 문의 접수', 10); } catch (err) {} }
 function 문의상세열기() {
   let key = '';
@@ -941,25 +972,28 @@ function historyViewRows_(flt) {
   const openL = inqs.filter((x) => x.open).sort((a, b) => (a.dueD ? a.dueD.getTime() : 9e15) - (b.dueD ? b.dueD.getTime() : 9e15));
   const doneL = inqs.filter((x) => !x.open).sort((a, b) => (b.t ? b.t.getTime() : 0) - (a.t ? a.t.getTime() : 0));
   const hs = histSheet_(), hv = hs.getLastRow() < 2 ? [] : hs.getRange(2, 1, hs.getLastRow() - 1, HIST_LABELS.length).getValues(), by = {};
-  hv.forEach((x) => { const k = inqKey_(x[1]); (by[k] = by[k] || []).push(x); });
-  const f = (v, fm) => (v ? dtxt_(v, fm) : ''), rows = [], kinds = [];
-  const push = (r, k) => { rows.push(r); kinds.push(k); };
-  push(['진행 이력 보기  ·  문의별 묶음 (자동 생성 — 직접 수정하지 마세요. 입력은 📋 문의 관리 → 문의 상세)  ·  갱신 ' + Utilities.formatDate(new Date(), tz, 'MM-dd HH:mm'), '', '', '', '', ''], 'top');
-  push(['담당 팀', flt.team || '전체', '진행 단계', flt.stage || '전체', '▲ 필터: 칸을 눌러 고르면 바로 다시 그려집니다 (전체 = 해제) · 표시 ' + inqs.length + ' / ' + all + '건', ''], 'filter');
+  hv.forEach((x) => { if (histEmpty_(x)) return; const k = inqKey_(x[1]); (by[k] = by[k] || []).push(x); });
+  const f = (v, fm) => (v ? dtxt_(v, fm) : ''), rows = [], kinds = [], meta = [];
+  const push = (r, k, m) => { rows.push(r); kinds.push(k); meta.push(m || {}); };
+  const stOf = (x) => { const late = late_(x); return x.open ? (late ? ((!x.owner || x.stage === '신규' || !x.stage) ? '진행 시 업데이트 요함' : '업데이트 필요') : '진행 중') : (NA_STAGE.test(x.stage) ? '해당 없음' : '완료'); };
+  const nOpen = inqs.filter((x) => x.open).length, nWarn = inqs.filter((x) => x.open && late_(x)).length;
+  push(['📋 진행 이력 보기   ·   진행 중 ' + nOpen + '건  ·  업데이트 필요 ' + nWarn + '건  ·  완료 ' + (inqs.length - nOpen) + '건   ·   갱신 ' + Utilities.formatDate(new Date(), tz, 'MM-dd HH:mm') + '   (자동 생성 — 입력은 📋 문의 관리 → 문의 상세)', '', '', '', '', ''], 'top');
+  push(['담당 팀', flt.team || '전체', '진행 단계', flt.stage || '전체', '◀ 노란 칸을 눌러 필터 선택 (전체 = 해제)  ·  표시 ' + inqs.length + ' / ' + all + '건', ''], 'filter');
   push(['상태', flt.state || '전체', '사내 담당', flt.owner || '전체', '', ''], 'filter');
-  push(['일시', '사내 담당', '진행 단계', '다음 조치일', '내용', '입력·경로'], 'head');
-  const block = (x, sec) => {
-    const late = x.dueD && x.dueD < today && !x.rep, st = x.open ? (late ? ((!x.owner || x.stage === '신규' || !x.stage) ? '진행 시 업데이트 요함' : '진행 중 · 업데이트 필요') : '진행 중') : (NA_STAGE.test(x.stage) ? '해당 없음' : '완료');
-    push(['■ ' + x.company + '   ·   ' + (x.prod || '제품 미정') + '   ·   ' + (x.owner || '담당자 배정 예정') + '   ·   ' + (x.stage || '신규') + '   ·   ' + st +
-      (x.dueD ? '   ·   회신 기한 ' + f(x.dueD, 'MM-dd') + (x.rep ? ' (회신 ' + f(x.rep, 'MM-dd') + ')' : '') : ''), '', '', '', '', ''], sec === 'open' ? (st.indexOf('업데이트') >= 0 ? 'title-warn' : 'title') : 'title-done');
-    const ev = (by[x.key] || []).slice().sort((a, b) => String(inqKey_(a[0])).localeCompare(String(inqKey_(b[0]))));
-    if (!ev.length) push(['', '', '', '', '(기록 없음)', ''], 'ev');
-    ev.forEach((e) => push(['   ' + f(e[0], 'MM-dd HH:mm'), String(e[3] || ''), String(e[4] || ''), e[5] ? f(e[5], 'MM-dd') : '', String(e[7] || '') + (e[6] ? (e[7] ? '  ' : '') + '[회신 ' + f(e[6], 'MM-dd') + ']' : ''), [e[8], e[9]].filter(Boolean).map(String).join(' · ')], 'ev'));
+  push(['일시', '사내 담당', '진행 단계', '다음 조치일', '진행 내용', '입력자 · 경로'], 'head');
+  const block = (x) => {
+    const st = stOf(x), card = st === '진행 중' ? 'open' : st === '완료' || st === '해당 없음' ? 'done' : 'warn';
+    push([st, x.company, '', [x.prod || '제품 미정', x.owner || '담당자 배정 예정', x.stage || '신규'].join('  ·  '), '',
+      (x.dueD ? '기한 ' + f(x.dueD, 'MM-dd') : '') + (x.rep ? '  ·  회신 ' + f(x.rep, 'MM-dd') : '')], 'title', { card: card, st: st });
+    const ev = (by[x.key] || []).slice().sort((a, b) => String(inqKey_(b[0])).localeCompare(String(inqKey_(a[0])))); // 최신 먼저
+    if (!ev.length) push(['', '', '', '', '(기록 없음)', ''], 'ev', { card: card });
+    ev.forEach((e, i) => push([f(e[0], 'MM-dd HH:mm'), String(e[3] || ''), String(e[4] || ''), e[5] ? f(e[5], 'MM-dd') : '',
+      String(e[7] || '') + (e[6] ? (e[7] ? '  ' : '') + '[회신 ' + f(e[6], 'MM-dd') + ']' : ''), [e[8], e[9]].filter(Boolean).map(String).join(' · ')], 'ev', { card: card, stage: String(e[4] || ''), latest: i === 0 }));
     push(['', '', '', '', '', ''], 'gap');
   };
-  if (openL.length) { push(['▼ 진행 중 ' + openL.length + '건 (회신 기한 순)', '', '', '', '', ''], 'sec'); openL.forEach((x) => block(x, 'open')); }
-  if (doneL.length) { push(['▼ 완료·해당 없음 ' + doneL.length + '건 (최근 접수 순)', '', '', '', '', ''], 'sec'); doneL.forEach((x) => block(x, 'done')); }
-  return { rows: rows, kinds: kinds };
+  if (openL.length) { push(['▼ 진행 중 ' + openL.length + '건  —  회신 기한 빠른 순', '', '', '', '', ''], 'sec'); openL.forEach((x) => block(x)); }
+  if (doneL.length) { push(['▼ 완료 · 해당 없음 ' + doneL.length + '건  —  최근 접수 순', '', '', '', '', ''], 'sec-done'); doneL.forEach((x) => block(x)); }
+  return { rows: rows, kinds: kinds, meta: meta };
 }
 function viewFilters_(sh) {
   if (!sh || sh.getLastRow() < 3) return {};
@@ -979,8 +1013,8 @@ function buildHistoryView_() {
   try { sh.getRange(1, 1, Math.max(sh.getMaxRows(), 1), 6).breakApart(); } catch (err) {}
   sh.clear();
   if (sh.getMaxRows() < n + 5) sh.insertRowsAfter(sh.getMaxRows(), n + 5 - sh.getMaxRows());
-  sh.getRange(1, 1, n, 6).setNumberFormat('@').setValues(R.rows).setVerticalAlignment('middle').setFontSize(10).setWrap(true).setFontColor('#0f172a');
-  [115, 120, 150, 85, 400, 170].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  sh.getRange(1, 1, n, 6).setNumberFormat('@').setValues(R.rows).setVerticalAlignment('middle').setFontSize(10).setWrap(true).setFontColor('#0f172a').setFontFamily('Malgun Gothic');
+  [128, 110, 150, 82, 420, 150].forEach((w, i) => sh.setColumnWidth(i + 1, w));
   sh.setFrozenRows(4); sh.setHiddenGridlines(true);
   try { // 필터 드롭다운 (B2 담당 팀 · D2 진행 단계 · B3 상태 · D3 사내 담당)
     const set = ss.getSheetByName(SET_SHEET), col = (a1) => ['전체'].concat(set.getRange(a1).getValues().map((x) => String(x[0]).trim()).filter(Boolean));
@@ -994,31 +1028,76 @@ function buildHistoryView_() {
     sh.getRange('E2:F3').setFontColor('#64748b').setFontSize(9);
   } catch (err) {}
   try { recentHistCol_(); } catch (err) {}
-  const A1 = (r) => 'A' + r + ':F' + r, by = {};
-  R.kinds.forEach((k, i) => { (by[k] = by[k] || []).push(A1(i + 1)); });
-  const L = (k) => (by[k] && by[k].length ? sh.getRangeList(by[k]) : null);
+  viewStyle_(sh, R);
+}
+// 이력 보기 서식: 같은 서식끼리 묶어 한 번에 적용 (색 = 상태·진행 단계)
+const VIEW_CARD = { open: { bg: '#eef2ff', bar: '#4f46e5', chip: '#c7d2fe', chipFg: '#312e81' }, warn: { bg: '#fffbeb', bar: '#f59e0b', chip: '#fde68a', chipFg: '#92400e' }, done: { bg: '#f8fafc', bar: '#cbd5e1', chip: '#e2e8f0', chipFg: '#64748b' } };
+function stageColor_(s) {
+  s = String(s || '');
+  if (/^수주/.test(s)) return ['#dcfce7', '#166534'];
+  if (/^(진행 종료|실주)/.test(s)) return ['#e5e7eb', '#374151'];
+  if (/^보류/.test(s)) return ['#f3e8ff', '#6b21a8'];
+  if (/^해당 없음/.test(s)) return ['#f1f5f9', '#94a3b8'];
+  if (/^(견적 발송|협의 중)/.test(s)) return ['#e0e7ff', '#3730a3'];
+  if (/^(문의 확인|견적 검토)/.test(s)) return ['#dbeafe', '#1e40af'];
+  if (/^신규/.test(s)) return ['#f1f5f9', '#475569'];
+  return null;
+}
+function viewStyle_(sh, R) {
+  const g = {}, add = (key, a1) => { (g[key] = g[key] || []).push(a1); }, row = (r, c1, c2) => String.fromCharCode(64 + c1) + r + ':' + String.fromCharCode(64 + c2) + r;
+  const merges = [], heights = {};
+  R.kinds.forEach((k, i) => {
+    const r = i + 1, m = R.meta[i] || {};
+    if (k === 'top') { add('top', row(r, 1, 6)); merges.push(row(r, 1, 6)); heights[r] = 34; }
+    else if (k === 'head') { add('head', row(r, 1, 6)); heights[r] = 24; }
+    else if (k === 'sec' || k === 'sec-done') { add(k, row(r, 1, 6)); merges.push(row(r, 1, 6)); heights[r] = 30; }
+    else if (k === 'title') {
+      const c = m.card || 'open'; add('title|' + c, row(r, 1, 6)); add('chip|' + c, 'A' + r); add('company', 'B' + r); add('tmeta', 'D' + r); add('tdue', 'F' + r);
+      merges.push(row(r, 2, 3), row(r, 4, 5)); heights[r] = 30;
+    } else if (k === 'ev') {
+      const c = m.card || 'open'; add('ev', row(r, 1, 6)); add('bar|' + c, 'A' + r); add('evdate', 'A' + r); add('evsub', 'F' + r); add('evctr', 'D' + r);
+      if (m.latest) add('latest', 'B' + r + ':E' + r);
+      const sc = stageColor_(m.stage); if (sc) add('stage|' + sc.join('|'), 'C' + r);
+    } else if (k === 'gap') heights[r] = 10;
+  });
+  const L = (k) => (g[k] && g[k].length ? sh.getRangeList(g[k]) : null), SOLID = SpreadsheetApp.BorderStyle.SOLID, THICK = SpreadsheetApp.BorderStyle.SOLID_THICK;
   let x;
-  if ((x = L('top'))) x.setFontWeight('bold').setFontSize(11).setFontColor('#ffffff').setBackground('#1e3a8a');
-  if ((x = L('head'))) x.setFontWeight('bold').setFontColor('#1e3a8a').setBackground('#e2e8f0');
-  if ((x = L('sec'))) x.setFontWeight('bold').setFontSize(11).setFontColor('#1e3a8a');
-  if ((x = L('title'))) x.setFontWeight('bold').setBackground('#e0e7ff');
-  if ((x = L('title-warn'))) x.setFontWeight('bold').setBackground('#fef3c7').setFontColor('#92400e');
-  if ((x = L('title-done'))) x.setFontWeight('bold').setBackground('#f1f5f9').setFontColor('#64748b');
-  if ((x = L('ev'))) x.setBorder(null, null, true, null, null, null, '#e2e8f0', SpreadsheetApp.BorderStyle.SOLID);
-  ['top', 'sec', 'title', 'title-warn', 'title-done'].forEach((k) => (by[k] || []).forEach((a) => { try { sh.getRange(a).merge(); } catch (err) {} }));
+  if ((x = L('top'))) x.setFontWeight('bold').setFontSize(12).setFontColor('#ffffff').setBackground('#1e3a8a');
+  if ((x = L('head'))) x.setFontWeight('bold').setFontSize(9).setFontColor('#475569').setBackground('#f1f5f9').setHorizontalAlignment('center').setBorder(null, null, true, null, null, null, '#94a3b8', SOLID);
+  if ((x = L('sec'))) x.setFontWeight('bold').setFontSize(11).setFontColor('#ffffff').setBackground('#4f46e5');
+  if ((x = L('sec-done'))) x.setFontWeight('bold').setFontSize(11).setFontColor('#ffffff').setBackground('#94a3b8');
+  Object.keys(VIEW_CARD).forEach((c) => {
+    const v = VIEW_CARD[c];
+    if ((x = L('title|' + c))) x.setBackground(v.bg).setBorder(true, null, null, null, null, null, v.bar, SOLID);
+    if ((x = L('chip|' + c))) x.setBackground(v.chip).setFontColor(v.chipFg).setFontWeight('bold').setFontSize(9).setHorizontalAlignment('center').setBorder(null, true, null, null, null, null, v.bar, THICK);
+    if ((x = L('bar|' + c))) x.setBorder(null, true, null, null, null, null, v.bar, THICK);
+  });
+  if ((x = L('company'))) x.setFontWeight('bold').setFontSize(11).setFontColor('#0f172a');
+  if ((x = L('tmeta'))) x.setFontColor('#475569').setFontSize(9);
+  if ((x = L('tdue'))) x.setFontColor('#475569').setFontSize(9).setHorizontalAlignment('right');
+  if ((x = L('ev'))) x.setFontSize(9).setBorder(null, null, true, null, null, null, '#e2e8f0', SOLID);
+  if ((x = L('evdate'))) x.setFontColor('#64748b').setHorizontalAlignment('center');
+  if ((x = L('evctr'))) x.setHorizontalAlignment('center');
+  if ((x = L('evsub'))) x.setFontColor('#94a3b8').setFontSize(8);
+  if ((x = L('latest'))) x.setFontWeight('bold');
+  Object.keys(g).filter((k) => k.indexOf('stage|') === 0).forEach((k) => { const p = k.split('|'); L(k).setBackground(p[1]).setFontColor(p[2]).setFontWeight('bold').setHorizontalAlignment('center'); });
+  merges.forEach((a) => { try { sh.getRange(a).merge(); } catch (err) {} });
+  try { sh.autoResizeRows(1, sh.getMaxRows()); } catch (err) {} // 이전 그리기의 줄 높이 초기화 + 내용에 맞춤
+  Object.keys(heights).forEach((r) => { try { sh.setRowHeight(Number(r), heights[r]); } catch (err) {} });
 }
 
-// 문의 탭 "최근 이력" 칸: 문의별 최근 진행 이력 3줄 (이력 보기 갱신 때 같이 갱신)
+// 문의 탭 "처리 이력" 칸: 문의별 전체 진행 이력, 최신 순 (이력 보기 갱신 때 같이 갱신). 예전 이름 "최근 이력" 칸이 있으면 이름만 바꿔 씀
 function recentHistCol_() {
   const sh = sheet_(), c = cols_(sh), n = sh.getLastRow(); if (n < 2) return;
-  let col = c['최근 이력'];
-  if (!col) { col = sh.getLastColumn() + 1; sh.getRange(1, col).setValue('최근 이력').setFontWeight('bold').setFontColor('#ffffff').setBackground('#1e3a8a').setWrap(true); sh.setColumnWidth(col, 320); }
+  let col = c['처리 이력'] || c['최근 이력'];
+  if (col && !c['처리 이력']) sh.getRange(1, col).setValue('처리 이력');
+  if (!col) { col = sh.getLastColumn() + 1; sh.getRange(1, col).setValue('처리 이력').setFontWeight('bold').setFontColor('#ffffff').setBackground('#1e3a8a').setWrap(true); sh.setColumnWidth(col, 320); }
   const hs = histSheet_(), hv = hs.getLastRow() < 2 ? [] : hs.getRange(2, 1, hs.getLastRow() - 1, HIST_LABELS.length).getValues(), by = {};
-  hv.forEach((x) => { const k = inqKey_(x[1]); (by[k] = by[k] || []).push(x); });
+  hv.forEach((x) => { if (histEmpty_(x)) return; const k = inqKey_(x[1]); (by[k] = by[k] || []).push(x); });
   const keys = sh.getRange(2, c[FIELDS.time], n - 1, 1).getValues().map((r) => inqKey_(r[0]));
   const out = keys.map((k) => {
     if (!k) return [''];
-    const ev = (by[k] || []).slice().sort((a, b) => String(inqKey_(b[0])).localeCompare(String(inqKey_(a[0])))).slice(0, 3);
+    const ev = (by[k] || []).slice().sort((a, b) => String(inqKey_(b[0])).localeCompare(String(inqKey_(a[0])))); // 전체, 최신 순
     const cut = (t, m) => (t.length > m ? t.slice(0, m) + '…' : t);
     return [ev.map((e) => [dtxt_(e[0], 'MM-dd'), String(e[3] || ''), String(e[4] || ''), e[5] ? '다음 조치 ' + dtxt_(e[5], 'MM-dd') : '', e[6] ? '회신 ' + dtxt_(e[6], 'MM-dd') : '', cut(String(e[7] || ''), 40)].filter(Boolean).join(' · ')).join('\n')];
   });
