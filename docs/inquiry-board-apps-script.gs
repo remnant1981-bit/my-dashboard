@@ -835,7 +835,7 @@ function installTriggers() {
 const HIST_SHEET = '진행 이력', HIST_LABELS = ['일시', '문의 키', '회사명', '사내 담당', '진행 단계', '다음 조치일', '회신일', '내용', '입력자', '경로'];
 const HIST_FIELDS = [H.owner, H.stage, H.next, H.memo, H.replied];
 function histSheet_() { let sh = ss_().getSheetByName(HIST_SHEET); if (!sh) { sh = ss_().insertSheet(HIST_SHEET); header_(sh, HIST_LABELS, '#f59e0b'); sh.getRange('A:J').setNumberFormat('@'); } return sh; }
-function inqKey_(v) { return isDate_(v) ? Utilities.formatDate(new Date(Math.round(v.getTime() / 60000) * 60000), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm') : String(v || '').trim().slice(0, 16); } // 분 단위 반올림 (시트 표시와 일치)
+function inqKey_(v) { return isDate_(v) ? Utilities.formatDate(new Date(Math.round(v.getTime() / 1000) * 1000), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm') : String(v || '').trim().slice(0, 16); } // 초 단위 반올림 후 분 미만 버림 = 시트 표시(yyyy-MM-dd HH:mm)와 동일. 예전 분 반올림은 30초 이상 접수 건의 이력 매칭이 어긋났음
 function dtxt_(v, f) { const d = asDate_(v); if (!d) return String(v || ''); f = f || 'yyyy-MM-dd'; return /\(E\)$/.test(f) ? Utilities.formatDate(d, Session.getScriptTimeZone(), f.replace('(E)', '')) + '(' + kday_(d) + ')' : Utilities.formatDate(d, Session.getScriptTimeZone(), f); }
 function userName_(email) { // 권한 관리 탭 구글 계정 → 이름
   if (!email) return '';
