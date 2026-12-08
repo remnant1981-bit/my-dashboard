@@ -1500,6 +1500,14 @@ window.SMG_DATA_EN = {
   ],
   "news": [
     {
+      "id": "n5",
+      "date": "2026-12-08",
+      "category": "Bid",
+      "title": "Invitation to Bid: Fabrication of Cryostat 2 (Insulation Resistance Test Apparatus)",
+      "body": "SMG Co., Ltd. R&D Center invites bids for the fabrication of Cryostat 2 (Insulation Resistance Test Apparatus) as follows.\n\n■ Overview\n· Notice No.: SMG-2026-001\n· Date of notice: 2026-12-08\n· Bid application deadline: 2026-12-15 (Tue) 17:00 KST\n· Bid opening: 2026-12-16 (Wed) 10:00 KST\n· Place of opening: SMG Co., Ltd. R&D Center (305, Sihwa venture-ro, Siheung-si, Gyeonggi-do, Korea)\n\n■ Details\n· Item: Fabrication of Cryostat 2 (Insulation Resistance Test Apparatus), 1 set\n· Ordering party: SMG Co., Ltd. R&D Center, 305, Sihwa venture-ro, Siheung-si, Gyeonggi-do, Korea\n· Bidding method: Open competitive bidding\n· Award: Lowest price\n· Estimated price: Not disclosed\n· Delivery: To be agreed at contract\n\n■ Documents and submission\n· Documents: Copy of business registration certificate, quotation\n· Submission: by e-mail to jhpark@sungsil.com (must arrive by the deadline)\n\n■ Attachments\n· The purchase specification and design drawings will be posted later. Please contact us if you need them.\n\n■ Contact\n· Janghoon Park, Senior Researcher / +82-31-504-7766 / jhpark@sungsil.com",
+      "pinned": true
+    },
+    {
       "id": "n4",
       "date": "2026-11-03",
       "category": "Catalog",
