@@ -563,7 +563,7 @@ function nudgeMail_() {
   mail_(notifyAdmin_(), '[업데이트 확인 요청] 전체 ' + items.length + '건', nudgeBody_(items));
 }
 // ── 주간 보고 (월요일 아침): 시트 데이터로 한 장짜리 보고서(HTML)를 만들어 PDF로 첨부, 메일 본문은 짧게 ──
-const WEEKLY_TAB = '보고', WEEKLY_CFG = '주간 보고 받는 사람', WEEKLY_MODE = '주간 보고 발송', WEEKLY_HOUR = '주간 보고 시각(시)';
+const WEEKLY_TAB = '보고', WEEKLY_CFG = '주간 보고 받는 사람', WEEKLY_MODE = '주간 보고 발송', WEEKLY_HOUR = '주간 보고 시각(시)', WEEKLY_PV = '주간 보고 미리보기 시각(시)';
 const INTERNAL_MAIL = /@sungsil\.com\s*$/i; // 사내 다운로드는 보고에서 제외
 function esc_(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function isDate_(v) { return Object.prototype.toString.call(v) === '[object Date]' && !isNaN(v.getTime()); }
@@ -684,10 +684,11 @@ function weeklyHtml_(D, test) {
   return { html: h, label: mo + '월 ' + wk + '주차 (' + md(w.mon) + '~' + md(sun) + ')', actions: act.length };
 }
 // 설정 탭 "주간 보고 발송": 테스트(기본) = 관리자 메일에게만 / 발송 = 받는 사람 전원 / 안 함 = 중지
-function weeklyReportMail_() {
+// pv = true: 미리보기 (모드와 관계없이 관리자에게만, 제목 [미리보기]). 월요일 미리보기 시각(기본 6시)에 자동 1번, 이후 보고 시각(기본 8시)에 전원 발송
+function weeklyReportMail_(pv) {
   const cfg = cfg_(), mode = String(cfg[WEEKLY_MODE] || '테스트').trim();
   if (/^(안 ?함|아니오|no|off|중지)$/i.test(mode)) return;
-  const test = mode !== '발송';
+  const test = mode !== '발송' || !!pv;
   const to = test ? notifyAdmin_() : String(cfg[WEEKLY_CFG] || '').split(/[,;\s]+/).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)).join(',');
   if (!to) return;
   const now = new Date(), D = weeklyData_(now), R = weeklyHtml_(D, test), tz = D.tz;
@@ -699,17 +700,20 @@ function weeklyReportMail_() {
   const lines = ['SMG 홈페이지 ' + R.label + ' 주간 보고를 PDF로 첨부합니다.', '',
     '· 신규 문의 ' + nNew + '건 · 자료 다운로드 ' + nDl + '건 · 방문자 ' + D.k.visW + '명',
     '· 진행 확인 ' + R.actions + '건 (PDF 2번 항목 참고)', '', '실시간 현황(보고 탭): ' + link, '※ 고객 정보 포함 — 외부 공유 금지'];
-  const htmlBody = (test ? '<p style="color:#92400e;font-size:12px">[테스트 발송 — 관리자에게만 보냄. 설정 탭 "주간 보고 발송"을 "발송"으로 바꾸면 받는 사람 전원에게 나감]</p>' : '') +
+  const pvNote = '[미리보기 — 관리자에게만 보냄. ' + cfgNum_(WEEKLY_HOUR, 8, 0, 23) + '시 이후 받는 사람 전원에게 발송됨. 보내지 않으려면 설정 탭 "주간 보고 발송"을 "중지"로 바꾸세요]';
+  const htmlBody = (pv ? '<p style="color:#92400e;font-size:12px">' + pvNote + '</p>' : test ? '<p style="color:#92400e;font-size:12px">[테스트 발송 — 관리자에게만 보냄. 설정 탭 "주간 보고 발송"을 "발송"으로 바꾸면 받는 사람 전원에게 나감]</p>' : '') +
     '<div style="font-family:\'Malgun Gothic\',sans-serif;font-size:14px;line-height:1.7">SMG 홈페이지 <b>' + esc_(R.label) + '</b> 주간 보고를 PDF로 첨부합니다.<br><br>' +
     '· 신규 문의 <b>' + nNew + '</b>건 · 자료 다운로드 <b>' + nDl + '</b>건 · 방문자 <b>' + D.k.visW + '</b>명<br>' +
     '· 진행 확인 <b style="color:#b45309">' + R.actions + '</b>건 (PDF 2번 항목 참고)<br><br>' +
     '<a href="' + link + '">실시간 현황 보기 (보고 탭)</a><br><span style="color:#64748b;font-size:12px">※ 고객 정보 포함 — 외부 공유 금지</span></div>';
   let name = 'SMG 홈페이지 문의'; try { name = String(cfg[CFG.sender] || '').trim() || name; } catch (err) {}
-  MailApp.sendEmail({ to: to, subject: (test ? '[테스트] ' : '') + '[SMG 홈페이지 주간 보고] ' + R.label + ' · 신규 문의 ' + nNew + ' · 다운로드 ' + nDl + ' · 진행 확인 ' + R.actions,
-    body: (test ? '[테스트 발송 — 관리자에게만 보냄]\n\n' : '') + lines.join('\n'), htmlBody: htmlBody, name: name, attachments: [pdf] });
+  MailApp.sendEmail({ to: to, subject: (pv ? '[미리보기] ' : test ? '[테스트] ' : '') + '[SMG 홈페이지 주간 보고] ' + R.label + ' · 신규 문의 ' + nNew + ' · 다운로드 ' + nDl + ' · 진행 확인 ' + R.actions,
+    body: (pv ? pvNote + '\n\n' : test ? '[테스트 발송 — 관리자에게만 보냄]\n\n' : '') + lines.join('\n'), htmlBody: htmlBody, name: name, attachments: [pdf] });
 }
 /** 필요할 때 실행: 주간 보고 PDF 메일을 지금 바로 발송 (처음 실행 시 드라이브 권한 승인) */
 function 주간보고발송() { weeklyReportMail_(); }
+/** 필요할 때 실행: 주간 보고 미리보기를 지금 바로 관리자에게만 발송 (받는 사람 전원에게는 가지 않음) */
+function 주간보고미리보기() { weeklyReportMail_(true); }
 // 설정 탭 "아침 알림 메일"·"업데이트 확인 요청 메일"에 아니오/중지를 적으면 해당 메일만 멈춤 (비어 있으면 발송)
 function mailOff_(key) { return /^(아니오|아니요|no|off|중지|일시 ?중지|미사용|x)/i.test(String(cfg_()[key] || '').trim()); }
 const CFG_MORNING = '아침 알림 메일', CFG_NUDGE = '업데이트 확인 요청 메일';
@@ -817,6 +821,10 @@ function hourlyJob() {
   try { sortClients_(); } catch (err) {}
   try { sortInquiries_(); } catch (err) {}
   try { buildHistoryView_(); } catch (err) {} // 이력 보기 탭 (문의별 묶음)
+  try { // 주간 보고 미리보기: 월요일 미리보기 시각(기본 6시) 이후 보고 시각 전 첫 정시에 관리자에게만 1번
+    const pn = new Date(), pd = Utilities.formatDate(pn, Session.getScriptTimeZone(), 'yyyy-MM-dd'), pp = PropertiesService.getScriptProperties();
+    if (pn.getDay() === 1 && pn.getHours() >= cfgNum_(WEEKLY_PV, 6, 0, 23) && pn.getHours() < cfgNum_(WEEKLY_HOUR, 8, 0, 23) && pp.getProperty('LAST_WEEKLY_PV') !== pd && pp.getProperty('LAST_WEEKLY') !== pd) { pp.setProperty('LAST_WEEKLY_PV', pd); weeklyReportMail_(true); }
+  } catch (err) {}
   try { // 주간 보고: 월요일 설정 시각(기본 8시) 이후 첫 정시에 1번
     const wn = new Date(), wd = Utilities.formatDate(wn, Session.getScriptTimeZone(), 'yyyy-MM-dd'), wp = PropertiesService.getScriptProperties();
     if (wn.getDay() === 1 && wn.getHours() >= cfgNum_(WEEKLY_HOUR, 8, 0, 23) && wp.getProperty('LAST_WEEKLY') !== wd) { wp.setProperty('LAST_WEEKLY', wd); weeklyReportMail_(); }
