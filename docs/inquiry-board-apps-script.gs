@@ -662,9 +662,9 @@ function htmlToPdf_(html, name) {
     if (id) { try { DriveApp.getFileById(id).setTrashed(true); } catch (err) {} }
   }
 }
-// lv 0~2: 표 줄 수를 단계적으로 줄임 (A4 한 장에 맞추기 위해 weeklyReportMail_이 쪽 수를 확인하고 한 장이 될 때까지 올림)
+// lv 0~3: 1단계에서 홈페이지·시스템 개선 항목을 통째로 생략(개선 이력 탭에서 확인), 2단계부터 나머지 표 줄 수를 줄임 (A4 한 장에 맞추기 위해 weeklyReportMail_이 쪽 수를 확인하고 한 장이 될 때까지 올림)
 function weeklyHtml_(D, test, lv) {
-  const C = [{ nw: 6, dl: 5, op: 5, im: 3, ac: 6 }, { nw: 4, dl: 3, op: 3, im: 1, ac: 4 }, { nw: 3, dl: 2, op: 2, im: 0, ac: 3 }][Math.min(Math.max(lv || 0, 0), 2)];
+  const C = [{ nw: 6, dl: 5, op: 5, im: 3, ac: 6 }, { nw: 6, dl: 5, op: 5, im: 0, ac: 6 }, { nw: 4, dl: 3, op: 3, im: 0, ac: 4 }, { nw: 3, dl: 2, op: 2, im: 0, ac: 3 }][Math.min(Math.max(lv || 0, 0), 3)];
   const tz = D.tz, w = D.w, sun = new Date(w.end.getTime() - 864e5), mo = Utilities.formatDate(D.ref, tz, 'M'), wk = Math.ceil(D.ref.getDate() / 7) || 1;
   const cap = (list, n) => list.slice(0, n), more = (list, n, cols) => list.length > n ? '<tr><td colspan="' + cols + '" style="font-size:10.5px;color:#64748b;padding:3px 7px">외 ' + (list.length - n) + '건 — 문의 접수 시트에서 확인</td></tr>' : '';
   const isNewW = (x) => x.time && x.time >= D.w.mon && x.time < D.w.end, older = D.open.filter((x) => !isNewW(x));
@@ -706,7 +706,7 @@ function weeklyReportMail_(pv) {
   if (!to) return;
   const now = new Date(), D = weeklyData_(now), tz = D.tz, pdfName = 'SMG_홈페이지_주간보고_' + Utilities.formatDate(D.w.mon, tz, 'yyMMdd') + '.pdf';
   let R, pdf, pages = 0;
-  try { for (let lv = 0; lv < 3; lv++) { R = weeklyHtml_(D, test, lv); pdf = htmlToPdf_(R.html, pdfName); pages = pdfPages_(pdf); if (pages <= 1) break; } } // A4 한 장이 될 때까지 표 줄 수를 줄여 다시 만듦
+  try { for (let lv = 0; lv < 4; lv++) { R = weeklyHtml_(D, test, lv); pdf = htmlToPdf_(R.html, pdfName); pages = pdfPages_(pdf); if (pages <= 1) break; } } // A4 한 장이 될 때까지 표 줄 수를 줄여 다시 만듦
   catch (err) { mail_(notifyAdmin_(), '[주간 보고] PDF 생성 실패 ' + (R ? R.label : ''), String(err)); return; }
   if (pages > 1) { try { mail_(notifyAdmin_(), '[주간 보고] PDF가 A4 한 장을 넘음 (' + pages + '쪽)', '표 줄 수를 가장 적게 줄여도 한 장을 넘었습니다. 이번 PDF는 그대로 발송됩니다. 내용이 많은 주이니 보고 탭과 함께 확인해 주세요.'); } catch (e) {} }
   const nNew = D.newW.length, nDl = D.dlW.reduce((a, x) => a + x.n, 0), sh = ss_().getSheetByName(WEEKLY_TAB);
