@@ -664,7 +664,7 @@ function htmlToPdf_(html, name) {
 }
 // lv 0~2: 표 줄 수를 단계적으로 줄임 (A4 한 장에 맞추기 위해 weeklyReportMail_이 쪽 수를 확인하고 한 장이 될 때까지 올림)
 function weeklyHtml_(D, test, lv) {
-  const C = [{ nw: 6, dl: 5, op: 5, im: 3, ac: 6 }, { nw: 4, dl: 3, op: 3, im: 2, ac: 4 }, { nw: 3, dl: 2, op: 2, im: 1, ac: 3 }][Math.min(Math.max(lv || 0, 0), 2)];
+  const C = [{ nw: 6, dl: 5, op: 5, im: 3, ac: 6 }, { nw: 4, dl: 3, op: 3, im: 1, ac: 4 }, { nw: 3, dl: 2, op: 2, im: 0, ac: 3 }][Math.min(Math.max(lv || 0, 0), 2)];
   const tz = D.tz, w = D.w, sun = new Date(w.end.getTime() - 864e5), mo = Utilities.formatDate(D.ref, tz, 'M'), wk = Math.ceil(D.ref.getDate() / 7) || 1;
   const cap = (list, n) => list.slice(0, n), more = (list, n, cols) => list.length > n ? '<tr><td colspan="' + cols + '" style="font-size:10.5px;color:#64748b;padding:3px 7px">외 ' + (list.length - n) + '건 — 문의 접수 시트에서 확인</td></tr>' : '';
   const isNewW = (x) => x.time && x.time >= D.w.mon && x.time < D.w.end, older = D.open.filter((x) => !isNewW(x));
@@ -692,7 +692,7 @@ function weeklyHtml_(D, test, lv) {
   h += h2('6. 홈페이지 유입 (최근 28일)') + '<div style="font-size:11px;line-height:1.7"><b style="color:#1e3a8a">유입 경로</b> &nbsp;' + D.k.ch.map((x) => E(x.name) + ' <b>' + x.pct + '%</b>').join(' · ') +
     '<br><b style="color:#1e3a8a">많이 본 페이지</b> &nbsp;' + D.k.pages.map((x) => E(x.name) + ' ' + Number(x.n).toLocaleString()).join(' · ') +
     (D.k.kwT ? '<br><b style="color:#1e3a8a">검색 첫 페이지 키워드</b> &nbsp;구글 ' + E(D.k.kwG) + '개 · 네이버 ' + E(D.k.kwN) + '개 (' + E(D.k.kwT) + '개 중)' : '') + '</div>';
-  h += h2('7. ' + (D.impIsWeek ? '지난주' : '최근') + ' 홈페이지·시스템 개선') + tbl(['날짜', '내용'], D.imp.length ? cap(D.imp, C.im).map((x) => '<tr>' + cell(md(x.d), D.impIsWeek, ';width:60px', 1) + cell(E(x.t), D.impIsWeek) + '</tr>').concat([more(D.imp, C.im, 2)]) : [none(2)]);
+  if (C.im > 0) h += h2('7. ' + (D.impIsWeek ? '지난주' : '최근') + ' 홈페이지·시스템 개선') + tbl(['날짜', '내용'], D.imp.length ? cap(D.imp, C.im).map((x) => '<tr>' + cell(md(x.d), D.impIsWeek, ';width:60px', 1) + cell(E(x.t), D.impIsWeek) + '</tr>').concat([more(D.imp, C.im, 2)]) : [none(2)]);
   h += '</div></body></html>';
   return { html: h, label: mo + '월 ' + wk + '주차 (' + md(w.mon) + '~' + md(sun) + ')', actions: act.length };
 }
