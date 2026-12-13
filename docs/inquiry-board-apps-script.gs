@@ -630,6 +630,8 @@ function weeklyActions_(D) {
   // 다운로드 후속 연락(미연락)은 조치 필요에서 제외 (12-07 요청) — 4번 '지난주 자료 다운로드' 표의 후속 칸으로 확인
   return a;
 }
+// PDF 쪽 수 (PDF 안의 /Type /Page 개수). 읽지 못하면 0
+function pdfPages_(blob) { try { const m = blob.getDataAsString('ISO-8859-1').match(/\/Type\s*\/Page(?![A-Za-z])/g); return m ? m.length : 0; } catch (err) { return 0; } }
 // HTML → PDF. 구글 문서로 변환 후 PDF로 내보내야 표 칸 배경색이 보임 (기본 변환은 배경색 미지원).
 // 드라이브·문서 권한 필요 (처음 1회 승인). 임시 문서는 바로 휴지통으로. 실패하면 기본 변환으로 대체
 function htmlToPdf_(html, name) {
@@ -651,7 +653,9 @@ function htmlToPdf_(html, name) {
     if (id) { try { DriveApp.getFileById(id).setTrashed(true); } catch (err) {} }
   }
 }
-function weeklyHtml_(D, test) {
+// lv 0~2: 표 줄 수를 단계적으로 줄임 (A4 한 장에 맞추기 위해 weeklyReportMail_이 쪽 수를 확인하고 한 장이 될 때까지 올림)
+function weeklyHtml_(D, test, lv) {
+  const C = [{ nw: 6, dl: 5, op: 5, im: 3, ac: 6 }, { nw: 4, dl: 3, op: 3, im: 2, ac: 4 }, { nw: 3, dl: 2, op: 2, im: 1, ac: 3 }][Math.min(Math.max(lv || 0, 0), 2)];
   const tz = D.tz, w = D.w, sun = new Date(w.end.getTime() - 864e5), mo = Utilities.formatDate(D.ref, tz, 'M'), wk = Math.ceil(D.ref.getDate() / 7) || 1;
   const cap = (list, n) => list.slice(0, n), more = (list, n, cols) => list.length > n ? '<tr><td colspan="' + cols + '" style="font-size:10.5px;color:#64748b;padding:3px 7px">외 ' + (list.length - n) + '건 — 문의 접수 시트에서 확인</td></tr>' : '';
   const isNewW = (x) => x.time && x.time >= D.w.mon && x.time < D.w.end, older = D.open.filter((x) => !isNewW(x));
@@ -670,16 +674,16 @@ function weeklyHtml_(D, test) {
   h += h2('1. 한눈에 보기') + '<table style="border-collapse:collapse;width:100%"><tr>' + kpi('신규 견적·기술 문의', D.newW.length, '건', mo + '월 누계 ' + D.newM + '건') + kpi('자료 다운로드', D.dlW.reduce((a, x) => a + x.n, 0), '건', mo + '월 누계 ' + D.dlM.reduce((a, x) => a + x.n, 0) + '건') +
     kpi('방문자', D.k.visW, '명', mo + '월 누계 ' + E(D.k.visM) + '명') + kpi('구글 검색 클릭', D.k.clkW, '회', mo + '월 누계 ' + E(D.k.clkM) + '회') + '</tr></table>' +
     '<div style="font-size:10.5px;color:#64748b;margin-top:4px">진행 중 문의 ' + D.open.length + '건 · 기한 내 회신율 ' + D.onTime + ' (' + mo + '월)</div>';
-  h += h2('2. 진행 확인') + '<table style="border-collapse:collapse;width:100%"><tr><td style="border:2px solid #f59e0b;padding:6px 14px">' + (act.length ? '<div style="font-size:12.5px;font-weight:bold;color:#92400e;margin-bottom:4px">이번 주 확인할 건 (' + md(D.today) + ' 기준)</div><ul style="margin:0;padding-left:18px">' + act.map((x) => '<li style="font-size:11px;line-height:1.5"><b>' + E(x[0]) + '</b> ' + E(x[1]) + '</li>').join('') + '</ul>' : '<div style="font-size:12px;color:#067647">모든 문의가 순조롭게 진행 중</div>') + '</td></tr></table>';
-  h += h2('3. 지난주 신규 문의') + tbl(['접수일', '회사', '제품', '담당 팀', '상태'], D.newW.length ? cap(D.newW, 6).map((x) => '<tr>' + cell(md(x.time), 1, '', 1) + cell(E(x.company), 1) + cell(E(String(x.product).slice(0, 40)), 1) + cell(E(x.team), 1) + cell(tag(x.status || '신규', '', '#1d4ed8'), 1) + '</tr>').concat([more(D.newW, 6, 5)]) : [none(5)]);
-  h += h2('4. 지난주 자료 다운로드') + tbl(['일시', '회사', '관심 제품', '담당 팀'], D.dlW.length ? cap(D.dlW, 5).map((x) => '<tr>' + cell(md(x.time), 1, '', 1) + cell(E(x.company) + (x.n > 1 ? ' <span style="color:#64748b;font-weight:normal">(' + x.n + '회)</span>' : ''), 1) + cell(E(String(x.product).split(',').length >= 5 ? '전 제품' : x.product), 1) + cell(E(String(x.team).split(',').length >= 4 ? '관리자 확인' : x.team), 1) + '</tr>').concat([more(D.dlW, 5, 4)]) : [none(4)]) +
+  h += h2('2. 진행 확인') + '<table style="border-collapse:collapse;width:100%"><tr><td style="border:2px solid #f59e0b;padding:6px 14px">' + (act.length ? '<div style="font-size:12.5px;font-weight:bold;color:#92400e;margin-bottom:4px">이번 주 확인할 건 (' + md(D.today) + ' 기준)</div><ul style="margin:0;padding-left:18px">' + cap(act, C.ac).map((x) => '<li style="font-size:11px;line-height:1.5"><b>' + E(x[0]) + '</b> ' + E(x[1]) + '</li>').join('') + (act.length > C.ac ? '<li style="font-size:10.5px;color:#64748b;list-style:none">외 ' + (act.length - C.ac) + '건 — 보고 탭에서 확인</li>' : '') + '</ul>' : '<div style="font-size:12px;color:#067647">모든 문의가 순조롭게 진행 중</div>') + '</td></tr></table>';
+  h += h2('3. 지난주 신규 문의') + tbl(['접수일', '회사', '제품', '담당 팀', '상태'], D.newW.length ? cap(D.newW, C.nw).map((x) => '<tr>' + cell(md(x.time), 1, '', 1) + cell(E(x.company), 1) + cell(E(String(x.product).slice(0, 40)), 1) + cell(E(x.team), 1) + cell(tag(x.status || '신규', '', '#1d4ed8'), 1) + '</tr>').concat([more(D.newW, C.nw, 5)]) : [none(5)]);
+  h += h2('4. 지난주 자료 다운로드') + tbl(['일시', '회사', '관심 제품', '담당 팀'], D.dlW.length ? cap(D.dlW, C.dl).map((x) => '<tr>' + cell(md(x.time), 1, '', 1) + cell(E(x.company) + (x.n > 1 ? ' <span style="color:#64748b;font-weight:normal">(' + x.n + '회)</span>' : ''), 1) + cell(E(String(x.product).split(',').length >= 5 ? '전 제품' : x.product), 1) + cell(E(String(x.team).split(',').length >= 4 ? '관리자 확인' : x.team), 1) + '</tr>').concat([more(D.dlW, C.dl, 4)]) : [none(4)]) +
     (D.internalW ? '<div style="font-size:10.5px;color:#64748b;margin-top:3px">사내(@sungsil.com) 다운로드 ' + D.internalW + '건은 제외</div>' : '');
-  h += h2('5. 이전 접수 · 진행 중 문의 (회신 기한 순)') + tbl(['회사', '제품', '담당', '진행', '회신 기한'], older.length ? cap(older, 5).map((x) => { const over = x.due && x.due < D.today && !x.replied, isNew = x.time && x.time >= w.mon && x.time < w.end;
-    return '<tr>' + cell(E(x.company), isNew, '', 1) + cell(E(x.product), isNew) + cell(E(x.owner || '배정 예정'), isNew, x.owner ? '' : ';color:#b45309') + cell(tag(x.stage, '', x.stage === '신규' ? '#1d4ed8' : '#92400e'), isNew) + cell(x.due ? (over ? tag(md(x.due) + ' · 업데이트 필요', '', '#b45309') : md(x.due) + (x.replied ? ' (회신 완료)' : '')) : '-', isNew) + '</tr>'; }).concat([more(older, 5, 5)]) : [none(5)]);
+  h += h2('5. 이전 접수 · 진행 중 문의 (회신 기한 순)') + tbl(['회사', '제품', '담당', '진행', '회신 기한'], older.length ? cap(older, C.op).map((x) => { const over = x.due && x.due < D.today && !x.replied, isNew = x.time && x.time >= w.mon && x.time < w.end;
+    return '<tr>' + cell(E(x.company), isNew, '', 1) + cell(E(x.product), isNew) + cell(E(x.owner || '배정 예정'), isNew, x.owner ? '' : ';color:#b45309') + cell(tag(x.stage, '', x.stage === '신규' ? '#1d4ed8' : '#92400e'), isNew) + cell(x.due ? (over ? tag(md(x.due) + ' · 업데이트 필요', '', '#b45309') : md(x.due) + (x.replied ? ' (회신 완료)' : '')) : '-', isNew) + '</tr>'; }).concat([more(older, C.op, 5)]) : [none(5)]);
   h += h2('6. 홈페이지 유입 (최근 28일)') + '<div style="font-size:11px;line-height:1.7"><b style="color:#1e3a8a">유입 경로</b> &nbsp;' + D.k.ch.map((x) => E(x.name) + ' <b>' + x.pct + '%</b>').join(' · ') +
     '<br><b style="color:#1e3a8a">많이 본 페이지</b> &nbsp;' + D.k.pages.map((x) => E(x.name) + ' ' + Number(x.n).toLocaleString()).join(' · ') +
     (D.k.kwT ? '<br><b style="color:#1e3a8a">검색 첫 페이지 키워드</b> &nbsp;구글 ' + E(D.k.kwG) + '개 · 네이버 ' + E(D.k.kwN) + '개 (' + E(D.k.kwT) + '개 중)' : '') + '</div>';
-  h += h2('7. ' + (D.impIsWeek ? '지난주' : '최근') + ' 홈페이지·시스템 개선') + tbl(['날짜', '내용'], D.imp.length ? cap(D.imp, 3).map((x) => '<tr>' + cell(md(x.d), D.impIsWeek, ';width:60px', 1) + cell(E(x.t), D.impIsWeek) + '</tr>').concat([more(D.imp, 3, 2)]) : [none(2)]);
+  h += h2('7. ' + (D.impIsWeek ? '지난주' : '최근') + ' 홈페이지·시스템 개선') + tbl(['날짜', '내용'], D.imp.length ? cap(D.imp, C.im).map((x) => '<tr>' + cell(md(x.d), D.impIsWeek, ';width:60px', 1) + cell(E(x.t), D.impIsWeek) + '</tr>').concat([more(D.imp, C.im, 2)]) : [none(2)]);
   h += '</div></body></html>';
   return { html: h, label: mo + '월 ' + wk + '주차 (' + md(w.mon) + '~' + md(sun) + ')', actions: act.length };
 }
@@ -691,10 +695,11 @@ function weeklyReportMail_(pv) {
   const test = mode !== '발송' || !!pv;
   const to = test ? notifyAdmin_() : String(cfg[WEEKLY_CFG] || '').split(/[,;\s]+/).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)).join(',');
   if (!to) return;
-  const now = new Date(), D = weeklyData_(now), R = weeklyHtml_(D, test), tz = D.tz;
-  let pdf;
-  try { pdf = htmlToPdf_(R.html, 'SMG_홈페이지_주간보고_' + Utilities.formatDate(D.w.mon, tz, 'yyMMdd') + '.pdf'); }
-  catch (err) { mail_(notifyAdmin_(), '[주간 보고] PDF 생성 실패 ' + R.label, String(err)); return; }
+  const now = new Date(), D = weeklyData_(now), tz = D.tz, pdfName = 'SMG_홈페이지_주간보고_' + Utilities.formatDate(D.w.mon, tz, 'yyMMdd') + '.pdf';
+  let R, pdf, pages = 0;
+  try { for (let lv = 0; lv < 3; lv++) { R = weeklyHtml_(D, test, lv); pdf = htmlToPdf_(R.html, pdfName); pages = pdfPages_(pdf); if (pages <= 1) break; } } // A4 한 장이 될 때까지 표 줄 수를 줄여 다시 만듦
+  catch (err) { mail_(notifyAdmin_(), '[주간 보고] PDF 생성 실패 ' + (R ? R.label : ''), String(err)); return; }
+  if (pages > 1) { try { mail_(notifyAdmin_(), '[주간 보고] PDF가 A4 한 장을 넘음 (' + pages + '쪽)', '표 줄 수를 가장 적게 줄여도 한 장을 넘었습니다. 이번 PDF는 그대로 발송됩니다. 내용이 많은 주이니 보고 탭과 함께 확인해 주세요.'); } catch (e) {} }
   const nNew = D.newW.length, nDl = D.dlW.reduce((a, x) => a + x.n, 0), sh = ss_().getSheetByName(WEEKLY_TAB);
   const link = ss_().getUrl() + (sh ? '#gid=' + sh.getSheetId() : '');
   const lines = ['SMG 홈페이지 ' + R.label + ' 주간 보고를 PDF로 첨부합니다.', '',
