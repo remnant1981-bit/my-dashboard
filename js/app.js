@@ -431,7 +431,7 @@
       msgField.insertAdjacentHTML('afterend', `<div class="field full attach-note" id="f-attach-note">${I.dl}<p>${t(`<b>도면·사양서 등 파일 첨부</b>는 <a href="mailto:${esc(mail)}">${esc(mail)}</a> 로 메일 보내주세요. 메일 제목에 <b>회사명</b>을 적어주시면 접수 문의와 함께 확인합니다. 구글드라이브·네이버 MYBOX 등 공유 링크는 문의 내용에 붙여넣으셔도 됩니다.`, `<b>To attach drawings or specifications</b>, please email them to <a href="mailto:${esc(mail)}">${esc(mail)}</a> with your <b>company name</b> in the subject. You may also paste a shared link (Google Drive, Dropbox, etc.) into the message.`)}</p></div>`);
     }
     const pSel = $('#f-product');
-    pSel.innerHTML = `<option value="">${t('선택 안 함', 'Not specified')}</option>` + D.categories.map((cat) => `<optgroup label="${esc(cat.name)}">${D.products.filter((p) => p.category === cat.id).map((p) => `<option>${esc(p.code + ' ' + p.name)}</option>`).join('')}</optgroup>`).join('');
+    pSel.innerHTML = `<option value="">${t('제품을 선택해 주세요', 'Select a product')}</option><option value="__unsure">${t('잘 모르겠음 (상담 후 안내)', 'Not sure (advise me)')}</option>` + D.categories.map((cat) => `<optgroup label="${esc(cat.name)}">${D.products.filter((p) => p.category === cat.id).map((p) => `<option>${esc(p.code + ' ' + p.name)}</option>`).join('')}</optgroup>`).join('');
     const pre = params.get('product'); if (pre) { if (![...pSel.options].some((o) => o.value === pre)) pSel.add(new Option(pre, pre)); pSel.value = pre; }
     renderMap($('#map'));
     const form = $('#inq-form');
@@ -450,6 +450,7 @@
       if (!ok) { toast(t('필수 항목을 확인해 주세요', 'Please check the required fields')); const first = $('.invalid input, .invalid textarea, .invalid select', form); if (first) first.focus(); return; }
       const data = Object.fromEntries(new FormData(form).entries());
       delete data.website; delete data.agree;
+      if (data.product === '__unsure') data.product = ''; // 잘 모르겠음 → 시트에서 키워드로 자동 분류
       const rec = Object.assign({ id: 'q' + Date.now(), createdAt: new Date().toISOString(), status: '신규', lang: EN ? 'EN' : 'KO' }, data);
       const btn = $('button[type=submit]', form); btn.disabled = true; btn.textContent = t('전송 중...', 'Sending...');
       const sent = !!(await sendInquiry(`[${t('홈페이지 문의', 'Website Inquiry · EN')}] ${data.type} - ${data.company}`, Object.assign({ lang: EN ? 'EN' : 'KO' }, data)));
