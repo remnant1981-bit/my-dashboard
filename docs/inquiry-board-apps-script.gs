@@ -958,12 +958,13 @@ function detailSave(p) {
     const d = detailRows_(), i = d.v.findIndex((x) => inqKey_(x[d.c[FIELDS.time] - 1]) === p.key);
     if (i < 0) throw new Error('문의를 찾을 수 없습니다. 창을 닫고 다시 열어 주세요.');
     const sh = d.sh, c = d.c, r = i + 2, o = rowObj_(sh, c, r), who = (Session.getActiveUser().getEmail() || ''), by = userName_(who), done = [];
+    const via = p.via === '휴대폰' ? '휴대폰' : '문의 상세';
     const ISO = /^\d{4}-\d{2}-\d{2}$/, toDate = (t) => { const ps = t.split('-'); return new Date(+ps[0], +ps[1] - 1, +ps[2]); };
     p.next = ISO.test(String(p.next || '')) ? p.next : ''; p.replied = p.replied === undefined ? undefined : (ISO.test(String(p.replied || '')) ? p.replied : '');
     if (FINAL_STAGES.test(String(p.stage || '')) || NA_STAGE.test(String(p.stage || ''))) p.next = ''; // 종료·해당 없음 단계는 다음 조치일을 비움
     const repOld = o[H.replied] ? dtxt_(o[H.replied]) : '';
     if (p.replied) { const t = new Date(); t.setHours(23, 59, 59, 999); if (toDate(p.replied) > t) throw new Error('회신일은 오늘 이후 날짜로 넣을 수 없습니다.'); }
-    const set = (h, val, label) => { if (!c[h]) return; const before = o[h]; sh.getRange(r, c[h]).setValue(val); o[h] = val; log_(SHEET, sh.getRange(r, c[h]).getA1Notation(), o[FIELDS.company], h, before instanceof Date ? fmtD_(before) : before, val instanceof Date ? fmtD_(val) : val, who, '문의 상세'); done.push(label); };
+    const set = (h, val, label) => { if (!c[h]) return; const before = o[h]; sh.getRange(r, c[h]).setValue(val); o[h] = val; log_(SHEET, sh.getRange(r, c[h]).getA1Notation(), o[FIELDS.company], h, before instanceof Date ? fmtD_(before) : before, val instanceof Date ? fmtD_(val) : val, who, via); done.push(label); };
     const ownerCh = p.owner !== String(o[H.owner] || ''), stageCh = p.stage !== String(o[H.stage] || '');
     if (ownerCh) { set(H.owner, p.owner, '사내 담당'); stampAck_(sh, c, r, o); }
     if (stageCh) set(H.stage, p.stage, '진행 단계');
@@ -975,7 +976,7 @@ function detailSave(p) {
     else if (stageCh || ownerCh) autoReplied_(sh, c, r, o, who, stageCh && repliedStages_().indexOf(p.stage) >= 0, stageCh);
     const o2 = rowObj_(sh, c, r);
     if (c[H.updated]) sh.getRange(r, c[H.updated]).setValue(new Date());
-    histAdd_(o2, p.memo, by, '문의 상세', o2[H.replied] && dtxt_(o2[H.replied]) !== repOld ? o2[H.replied] : '');
+    histAdd_(o2, p.memo, by, via, o2[H.replied] && dtxt_(o2[H.replied]) !== repOld ? o2[H.replied] : '');
     SpreadsheetApp.flush();
     try { buildHistoryView_(); } catch (err) {}
     return { msg: '저장했습니다 (' + (done.join('·') || '메모') + ')', list: detailInit().list, detail: detailGet(p.key) };
@@ -1333,12 +1334,41 @@ function mobileData() {
     const r = x.r, o = x.o, g = (h) => (c[h] ? r[c[h] - 1] : ''), nx = asDate_(g(H.next));
     return Object.assign(o, { time: dtxt_(g(FIELDS.time), 'yyyy-MM-dd HH:mm'), type: String(g(FIELDS.type) || ''), name: String(g(FIELDS.name) || ''), title: String(g(FIELDS.title) || ''),
       phone: String(g(FIELDS.phone) || ''), email: String(g(FIELDS.email) || ''), qty: String(g(FIELDS.qty) || ''), message: String(g(FIELDS.message) || ''),
-      item: String(catName_(g(FIELDS.product)) || g(FIELDS.items) || ''), memo: String(g(H.memo) || ''), next: nx ? dtxt_(nx, 'MM-dd(E)') : '', late: !!(nx && nx < today && o.open),
+      item: String(catName_(g(FIELDS.product)) || g(FIELDS.items) || ''), memo: String(g(H.memo) || ''), next: nx ? dtxt_(nx, 'MM-dd(E)') : '', nextIso: nx ? dtxt_(nx) : '', late: !!(nx && nx < today && o.open),
       todo: !!(nx && nx.getTime() === today.getTime() && o.open), replied: g(H.replied) ? dtxt_(g(H.replied), 'MM-dd') : '', dueFull: g(H.due) ? dtxt_(g(H.due), 'MM-dd(E)') : '',
       hist: (by[o.key] || []).slice().sort((a, b) => String(inqKey_(b[0])).localeCompare(String(inqKey_(a[0])))).map((x) => ({ at: dtxt_(x[0], 'MM-dd HH:mm'), owner: String(x[3] || ''), stage: String(x[4] || ''),
         next: x[5] ? dtxt_(x[5], 'MM-dd') : '', replied: x[6] ? dtxt_(x[6], 'MM-dd') : '', memo: String(x[7] || ''), by: String(x[8] || '') })) });
   });
-  return { me: userName_(me), list: list, at: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'MM-dd HH:mm') };
+  return { me: userName_(me), list: list, edit: !!mobileEditor_(), stages: mobileStages_(), at: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'MM-dd HH:mm') };
+}
+// 휴대폰에서 입력할 수 있는 사람: 조회 권한(mobileUser_) + 권한 관리 탭의 권한이 소유자·편집자 (뷰어는 조회만)
+function mobileEditor_() {
+  const me = mobileUser_(); if (!me) return '';
+  if (isOwner_(me)) return me;
+  try {
+    const sh = ss_().getSheetByName(ACL_SHEET), c = cols_(sh);
+    const ok = sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), sh.getLastColumn()).getValues().some((r) => String(r[c['구글 계정'] - 1]).trim().toLowerCase() === me && String(r[c['상태'] - 1]).trim() === '사용 중' && /^(소유자|편집자)$/.test(String(r[c['권한'] - 1]).trim()));
+    return ok ? me : '';
+  } catch (err) { return ''; }
+}
+// 휴대폰 입력용 진행 단계 목록 (설정 탭). "해당 없음"은 문의를 닫는 단계라 PC에서만
+function mobileStages_() { try { return detailInit().stages.filter((x) => !NA_STAGE.test(x)); } catch (err) { return []; } }
+// 휴대폰 입력: 진행 단계·다음 조치일·처리 메모 3개만. 저장은 PC 문의 상세와 같은 detailSave (변경 로그·진행 이력·최종 업데이트 동일)
+// p = { key, stage, next('yyyy-MM-dd' 또는 ''), memo, was: { stage, next, memo } } — was는 화면을 연 시점 값 (그사이 다른 사람이 고쳤으면 거절)
+function mobileSave(p) {
+  const me = mobileEditor_(); if (!me) throw new Error('입력 권한이 없습니다. 조회만 가능한 계정입니다.');
+  p = p || {}; const key = String(p.key || ''), was = p.was || {};
+  const stage = String(p.stage == null ? '' : p.stage).trim(), next = String(p.next || '').trim(), memo = String(p.memo || '').replace(/\r/g, '').trim().slice(0, 1000);
+  if (!/^\d{4}-\d{2}-\d{2}( \d{1,2}:\d{2})?$/.test(key)) throw new Error('문의를 찾을 수 없습니다. 새로고침 후 다시 열어 주세요.');
+  if (next && !/^\d{4}-\d{2}-\d{2}$/.test(next)) throw new Error('다음 조치일 형식이 올바르지 않습니다.');
+  const stages = mobileStages_(); if (stage && stages.indexOf(stage) < 0) throw new Error('진행 단계를 목록에서 골라 주세요.');
+  const d = detailRows_(), row = d.v.find((x) => inqKey_(x[d.c[FIELDS.time] - 1]) === key); if (!row) throw new Error('문의를 찾을 수 없습니다. 새로고침 후 다시 열어 주세요.');
+  const cur = inqView_(d.c, row), curNext = d.c[H.next] && row[d.c[H.next] - 1] ? dtxt_(row[d.c[H.next] - 1]) : '', curMemo = String(d.c[H.memo] ? row[d.c[H.memo] - 1] || '' : '').trim();
+  if (String(was.stage || '') !== String(cur.stage || '') || String(was.next || '') !== curNext || String(was.memo || '').trim() !== curMemo) throw new Error('다른 사람이 먼저 수정했습니다. 새로고침 후 다시 입력해 주세요.');
+  if (stage === String(cur.stage || '') && next === curNext && !memo) throw new Error('변경한 내용이 없습니다.');
+  if (NA_STAGE.test(cur.stage)) throw new Error('해당 없음으로 닫힌 문의는 PC에서 수정해 주세요.');
+  const r = detailSave({ key: key, owner: cur.owner, stage: stage, next: next, memo: memo, via: '휴대폰' });
+  return { msg: r.msg };
 }
 // 휴대폰 조회 화면 (HTML). 수정 시 저장소 docs/inquiry-board-apps-script.gs 에서
 const MOBILE_HTML = String.raw`<!doctype html>
@@ -1359,7 +1389,20 @@ button{font:inherit;color:inherit}
 .bar{position:sticky;top:0;z-index:4;background:var(--bg);padding:10px 16px 6px}
 .tabs{display:flex;gap:6px}.tab{flex:1;border:1px solid var(--line);background:#fff;border-radius:999px;padding:8px 4px;font-size:15px;min-height:44px;color:var(--sub)}
 .tab.on{background:var(--ink);border-color:var(--ink);color:#fff;font-weight:700}
-.q{width:100%;margin-top:8px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit;font-size:16px;background:#fff}
+.qrow{display:flex;gap:8px;margin-top:8px}
+.q{flex:1;min-width:0;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit;font-size:16px;background:#fff}
+.fbtn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:0 14px;font-size:15px;font-weight:700;min-height:44px;white-space:nowrap;color:var(--ink)}.fbtn.on{background:var(--brand);border-color:var(--brand);color:#fff}
+.fpn{display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.fpn.on{display:grid}
+.fpn label{font-size:13px;color:var(--sub);display:block}
+.fpn select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:8px;font:inherit;font-size:16px;background:#fff;color:var(--ink)}
+.fpn .fx{grid-column:1/-1;border:1px solid var(--brand);background:#fff;color:var(--brand);border-radius:10px;min-height:44px;font-weight:700}
+.ed label{display:block;font-size:13.5px;color:var(--sub);margin:10px 0 4px}
+.ed select,.ed input,.ed textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit;font-size:16px;background:#fff;color:var(--ink);min-height:44px}
+.ed textarea{min-height:96px;resize:vertical}
+.ed .bt{display:flex;gap:8px;margin-top:12px}.ed .bt button{flex:1;min-height:48px;border-radius:12px;border:1px solid var(--brand);font-weight:800;font-size:16px;background:#fff;color:var(--brand)}
+.ed .bt .pri{background:var(--brand);color:#fff}.ed .bt button:disabled{opacity:.5}
+.ed .cf{background:#fef3c7;border-radius:10px;padding:10px 12px;font-size:14.5px;margin-top:10px;white-space:pre-wrap}
+.ed .er{color:var(--red);font-size:14.5px;margin-top:10px;white-space:pre-wrap}
 .list{padding:4px 16px 40px}
 .card{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-left:6px solid var(--indigo);border-radius:12px;padding:12px 14px;margin-bottom:10px}
 .card.over{border-left-color:var(--red)}.card.late{border-left-color:var(--amber)}.card.done{border-left-color:#cbd5e1;opacity:.85}
@@ -1393,12 +1436,12 @@ button{font:inherit;color:inherit}
 </style></head><body>
 <div class="top" id="top"><div class="row"><div><h1>SMG 문의 조회</h1><div class="at" id="at">불러오는 중…</div></div><button class="rf" id="rf">새로고침</button></div>
 <div class="sum" id="sum"></div></div>
-<div class="bar" id="bar"><div class="tabs" id="tabs"></div><input class="q" id="q" type="search" placeholder="회사·고객·제품·담당자 검색"></div>
+<div class="bar" id="bar"><div class="tabs" id="tabs"></div><div class="qrow"><input class="q" id="q" type="search" placeholder="회사·고객·제품·담당자 검색"><button class="fbtn" id="fb" type="button">필터</button></div><div class="fpn" id="fpn"></div></div>
 <div class="list" id="list"><div class="empty">불러오는 중…</div></div>
 <div class="dv" id="dv"></div>
 <div class="toast" id="toast"></div>
 <script>
-var S={list:[],me:'',tab:'open',focus:'',q:''};
+var S={list:[],me:'',tab:'open',focus:'',q:'',edit:false,stages:[],f:{owner:'',stage:'',team:'',prod:''},fo:false};
 function el(id){return document.getElementById(id);}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 function toast(t){var e=el('toast');e.textContent=t;e.className='toast on';clearTimeout(toast.t);toast.t=setTimeout(function(){e.className='toast';},2200);}
@@ -1408,6 +1451,10 @@ function pool(){
   var a=S.list.filter(function(x){
     if(S.tab==='mine'&&!(mine(x)&&x.open))return false; if(S.tab==='open'&&!x.open)return false;
     if(S.focus==='over'&&!x.over)return false; if(S.focus==='late'&&!(x.late||x.todo))return false; if(S.focus==='new'&&!(x.open&&!x.owner))return false;
+    if(S.f.owner&&(S.f.owner==='__none'?!!x.owner:x.owner!==S.f.owner))return false;
+    if(S.f.stage&&(S.f.stage==='__none'?!!x.stage:x.stage!==S.f.stage))return false;
+    if(S.f.team&&String(x.team||'').split(/\s*,\s*/).indexOf(S.f.team)<0)return false;
+    if(S.f.prod&&String(x.product||'').split(/\s*,\s*/).indexOf(S.f.prod)<0)return false;
     return !S.q||(x.company+' '+x.product+' '+x.item+' '+x.owner+' '+x.team+' '+x.name+' '+x.phone).toLowerCase().indexOf(S.q)>=0; });
   return a.map(function(x,i){return [x,i];}).sort(function(p,q){return rank(p[0])-rank(q[0])||p[1]-q[1];}).map(function(p){return p[0];});
 }
@@ -1427,11 +1474,21 @@ function drawList(){
     return '<button class="card '+cls+'" data-k="'+esc(x.key)+'">'+stChip(x)+(x.stage&&x.open?' <span class="chip c-done">'+esc(x.stage)+'</span>':'')+
       '<div class="co">'+esc(x.company)+'</div><div class="mt">'+esc([x.product||x.item,x.name&&(x.name+(x.title?' '+x.title:'')),S.tab==='mine'?'':x.team,x.time.slice(5,10)+' 접수'].filter(Boolean).join(' · '))+'</div>'+
       '<div class="ft"><span>'+(x.owner?'👤 '+esc(x.owner):'<span class="red">👤 담당 미지정</span>')+'</span>'+when+'</div></button>';
-  }).join(''):'<div class="empty">'+(S.q||S.focus?'조건에 맞는 문의가 없습니다<br><br><button class="rf clr" data-clear="1">조건 지우기</button>':S.tab==='mine'?'내가 맡은 미처리 문의가 없습니다':'해당 문의가 없습니다')+'</div>';
+  }).join(''):'<div class="empty">'+(S.q||S.focus||fcount()?'조건에 맞는 문의가 없습니다<br><br><button class="rf clr" data-clear="1">조건 지우기</button>':S.tab==='mine'?'내가 맡은 미처리 문의가 없습니다':'해당 문의가 없습니다')+'</div>';
   if(S.focus&&a.length)el('list').insertAdjacentHTML('afterbegin','<div class="fn">전체 진행 중 문의 중 「'+esc(FL[S.focus])+'」 '+a.length+'건 <button class="clr" data-clear="1">필터 해제</button></div>');
 }
 var FL={over:'회신 기한 초과',late:'조치일 지남·오늘',new:'담당 미지정'};
-function draw(){drawTop();drawList();}
+function fcount(){var n=0;for(var k in S.f)if(S.f[k])n++;return n;}
+function uniq(fn,none){var m={},hasNone=false;S.list.forEach(function(x){var v=fn(x);if(!v){hasNone=true;return;}(Array.isArray(v)?v:[v]).forEach(function(t){if(t)m[t]=1;});});var a=Object.keys(m).sort();return {a:a,none:hasNone&&none};}
+function drawFilter(){
+  var n=fcount(), b=el('fb'); b.textContent='필터'+(n?' '+n:''); b.className='fbtn'+(n||S.fo?' on':''); var pn=el('fpn'); pn.className='fpn'+(S.fo?' on':'');
+  if(!S.fo)return;
+  var defs=[['owner','담당자',uniq(function(x){return x.owner;},'담당 미지정'),'담당 미지정'],['stage','진행 단계',uniq(function(x){return x.stage;},'단계 없음'),'단계 없음'],
+    ['team','담당 팀',uniq(function(x){return String(x.team||'').split(/\s*,\s*/);},false),''],['prod','제품 분류',uniq(function(x){return String(x.product||'').split(/\s*,\s*/);},false),'']];
+  pn.innerHTML=defs.map(function(d){var o='<option value="">전체</option>'+(d[2].none?'<option value="__none"'+(S.f[d[0]]==='__none'?' selected':'')+'>'+d[3]+'</option>':'')+d[2].a.map(function(v){return '<option'+(S.f[d[0]]===v?' selected':'')+'>'+esc(v)+'</option>';}).join('');
+    return '<div><label>'+d[1]+'</label><select data-fk="'+d[0]+'">'+o+'</select></div>';}).join('')+(n?'<button class="fx" type="button" data-fx="1">필터 모두 지우기</button>':'');
+}
+function draw(){drawTop();drawFilter();drawList();}
 function find(k){for(var i=0;i<S.list.length;i++)if(S.list[i].key===k)return S.list[i];return null;}
 function openDetail(k){
   var x=find(k); if(!x){closeDetail();return;}
@@ -1443,14 +1500,40 @@ function openDetail(k){
    '<div class="sec"><div>'+stChip(x)+(x.stage?' <span class="chip c-done">'+esc(x.stage)+'</span>':'')+'</div><div class="big" style="margin-top:8px">'+esc(x.company)+'</div>'+
      '<dl class="kv">'+kv('담당',x.owner||'미지정')+kv('담당 팀',x.team)+kv('회신 기한',x.dueFull+(x.over?' (초과)':''))+kv('회신일',x.replied)+kv('다음 조치',x.next+(x.late?' (지남)':''))+kv('최근 메모',x.memo)+'</dl></div>'+
    '<div class="acts"><a class="act'+(tel?'':' off')+'" href="'+(tel?'tel:'+esc(tel):'#')+'"><i>📞</i>전화</a><a class="act'+(mail?'':' off')+'" href="'+(mail?'mailto:'+esc(mail):'#')+'"><i>✉️</i>메일</a><button class="act'+(tel||mail?'':' off')+'" id="cp"><i>📋</i>연락처 복사</button></div>'+
-   '<div class="note" style="margin:8px 16px 0">조회 전용 · 진행 입력은 PC 시트 📋 문의 관리 → 문의 상세 열기</div>'+
+   (S.edit&&x.open?editForm(x):'<div class="note" style="margin:8px 16px 0">'+(S.edit?'종료된 문의는 PC에서 수정해 주세요':'조회 전용 · 입력은 PC 시트 📋 문의 관리 → 문의 상세 열기')+'</div>')+
    '<div class="sec"><h3>고객 정보</h3><dl class="kv">'+kv('고객',x.name+(x.title?' '+x.title:''))+kv('연락처',x.phone)+kv('이메일',x.email)+kv('유형',x.type)+kv('관심 제품',x.item||x.product)+kv('수량·납기',x.qty)+kv('접수',x.time)+'</dl></div>'+
    '<div class="sec"><h3>고객 문의 내용</h3><div class="msg">'+esc(x.message||'(내용 없음)')+'</div></div>'+
    '<div class="sec"><h3>처리 이력 '+x.hist.length+'건 (최신순)</h3>'+(tl?'<div class="tl">'+tl+'</div>':'<div class="mute">이력 없음</div>')+'</div>'+
    '';
   el('dv').className='dv on'; el('dv').scrollTop=0; document.body.style.overflow='hidden';
-  el('back').onclick=goBack;
+  el('back').onclick=goBack; if(S.edit&&x.open)bindEdit(x);
   el('cp').onclick=function(){copy([x.name+(x.title?' '+x.title:''),x.company,x.phone,x.email].filter(Boolean).join(' / '));};
+}
+function editForm(x){
+  var opts=['<option value="">(단계 없음)</option>'].concat(S.stages.map(function(v){return '<option'+(v===x.stage?' selected':'')+'>'+esc(v)+'</option>';}));
+  if(x.stage&&S.stages.indexOf(x.stage)<0)opts.push('<option selected>'+esc(x.stage)+'</option>');
+  return '<div class="sec ed" id="ed"><h3>진행 입력 (진행 단계 · 다음 조치일 · 처리 메모)</h3>'+
+    '<label for="e-st">진행 단계</label><select id="e-st">'+opts.join('')+'</select>'+
+    '<label for="e-nx">다음 조치일</label><input id="e-nx" type="date" value="'+esc(x.nextIso||'')+'">'+
+    '<label for="e-mm">새 처리 메모 (비우면 기존 메모 유지)</label><textarea id="e-mm" maxlength="1000" placeholder="통화·방문·견적 진행 내용"></textarea>'+
+    '<div class="bt"><button id="e-go" class="pri" type="button">저장</button></div><div id="e-out"></div></div>';
+}
+function bindEdit(x){
+  var out=el('e-out'), go=el('e-go'); if(!go)return;
+  var cur=function(){return {stage:el('e-st').value,next:el('e-nx').value||'',memo:el('e-mm').value.trim()};};
+  var lock=function(b){['e-st','e-nx','e-mm','e-go'].forEach(function(i){var n=el(i);if(n)n.disabled=b;});};
+  go.onclick=function(){
+    var v=cur(), ch=[]; if(v.stage!==(x.stage||''))ch.push('진행 단계: '+(x.stage||'(없음)')+' → '+(v.stage||'(없음)')); if(v.next!==(x.nextIso||''))ch.push('다음 조치일: '+(x.nextIso||'(없음)')+' → '+(v.next||'(없음)')); if(v.memo)ch.push('처리 메모 추가: '+(v.memo.length>40?v.memo.slice(0,40)+'…':v.memo));
+    if(!ch.length){out.innerHTML='<div class="er">변경한 내용이 없습니다.</div>';return;}
+    out.innerHTML='<div class="cf">'+esc('아래 내용으로 저장할까요?\n'+ch.join('\n'))+'</div><div class="bt"><button id="e-no" type="button">취소</button><button id="e-ok" class="pri" type="button">확인·저장</button></div>';
+    el('e-no').onclick=function(){out.innerHTML='';};
+    el('e-ok').onclick=function(){
+      lock(true); el('e-ok').disabled=true; el('e-no').disabled=true; out.insertAdjacentHTML('beforeend','<div class="mute" style="margin-top:8px">저장 중… (몇 초 걸릴 수 있음)</div>');
+      google.script.run.withSuccessHandler(function(r){ toast((r&&r.msg)||'저장했습니다'); load(); })
+        .withFailureHandler(function(e){ lock(false); out.innerHTML='<div class="er">'+esc((e&&e.message)||'저장하지 못했습니다')+'</div>'; })
+        .mobileSave({key:x.key,stage:v.stage,next:v.next,memo:v.memo,was:{stage:x.stage||'',next:x.nextIso||'',memo:x.memo||''}});
+    };
+  };
 }
 function closeDetail(){el('dv').className='dv';document.body.style.overflow='';}
 // 화면 이동: Apps Script 웹 앱은 iframe 안이라 google.script.history 사용(주소창·휴대폰 뒤로가기 연동). 없으면(로컬 확인) location.hash
@@ -1465,7 +1548,7 @@ function copy(t){var ok=function(){toast('연락처를 복사했습니다');};
 function fb(t,ok){var a=document.createElement('textarea');a.value=t;a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();try{document.execCommand('copy');ok();}catch(e){toast('복사하지 못했습니다');}document.body.removeChild(a);}
 function load(){
   el('at').textContent='불러오는 중…'; el('rf').disabled=true; el('rf').textContent='불러오는 중…';
-  google.script.run.withSuccessHandler(function(r){ S.list=r.list||[]; S.me=r.me||''; if(S.tab==='open'&&S.me&&!load.done&&S.list.some(function(x){return mine(x)&&x.open;}))S.tab='mine'; load.done=true;
+  google.script.run.withSuccessHandler(function(r){ S.list=r.list||[]; S.me=r.me||''; S.edit=!!r.edit; S.stages=r.stages||[]; if(S.tab==='open'&&S.me&&!load.done&&S.list.some(function(x){return mine(x)&&x.open;}))S.tab='mine'; load.done=true;
       el('at').textContent=r.at+' 기준'+(S.me?' · '+S.me:''); el('rf').disabled=false; el('rf').textContent='새로고침'; el('bar').style.display=''; draw(); routeNow(); })
     .withFailureHandler(function(e){ el('rf').disabled=false; el('rf').textContent='새로고침'; el('at').textContent='불러오지 못함'; el('bar').style.display='none'; el('list').innerHTML='<div class="empty">'+esc((e&&e.message)||'오류')+'<br><br><button class="clr" data-reload="1">다시 불러오기</button></div>'; })
     .mobileData();
@@ -1473,7 +1556,10 @@ function load(){
 el('sum').onclick=function(e){var b=e.target.closest('button');if(!b)return;var f=b.getAttribute('data-f');S.focus=S.focus===f?'':f;if(S.focus)S.tab='open';draw();window.scrollTo(0,0);};
 el('tabs').onclick=function(e){var b=e.target.closest('.tab');if(!b)return;S.tab=b.getAttribute('data-t');S.focus='';draw();window.scrollTo(0,0);};
 el('q').oninput=function(){S.q=this.value.trim().toLowerCase();drawList();};
-el('list').onclick=function(e){if(e.target.closest('[data-clear]')){S.q='';S.focus='';el('q').value='';draw();return;}if(e.target.closest('[data-reload]')){load();return;}var c=e.target.closest('.card');if(c)go(c.getAttribute('data-k'));};
+el('fb').onclick=function(){S.fo=!S.fo;drawFilter();};
+el('fpn').onchange=function(e){var k=e.target.getAttribute('data-fk');if(!k)return;S.f[k]=e.target.value;if(S.tab==='mine'&&k==='owner')S.tab='open';draw();};
+el('fpn').onclick=function(e){if(e.target.getAttribute('data-fx')){S.f={owner:'',stage:'',team:'',prod:''};draw();}};
+el('list').onclick=function(e){if(e.target.closest('[data-clear]')){S.q='';S.focus='';S.f={owner:'',stage:'',team:'',prod:''};el('q').value='';draw();return;}if(e.target.closest('[data-reload]')){load();return;}var c=e.target.closest('.card');if(c)go(c.getAttribute('data-k'));};
 el('rf').onclick=load;
 window.addEventListener('resize',function(){document.documentElement.style.setProperty('--topH',el('top').offsetHeight+'px');});
 load();
