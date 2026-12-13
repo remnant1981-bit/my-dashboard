@@ -301,6 +301,7 @@ function statusRule_(o, st) {
 
 function doGet(e) {
   const p = (e && e.parameter) || {}, tk = token_();
+  if (p.view === 'm') return mobileView_(); // 휴대폰 조회 화면 (아래 mobileView_ 참고)
   if (!tk || p.token !== tk) return json_({ ok: false, error: '비밀키 불일치' });
   const sh = sheet_(), c = cols_(sh);
   if (p.action === 'status') {
@@ -1275,5 +1276,184 @@ el('main').onclick=function(e){
 el('q').oninput=renderList;
 Array.prototype.forEach.call(document.querySelectorAll('.chip'),function(c){c.onclick=function(){S.filter=c.getAttribute('data-f');Array.prototype.forEach.call(document.querySelectorAll('.chip'),function(x){x.classList.toggle('on',x===c);});renderList();};});
 run('detailInit', null, function(r){ S.list=r.list; S.owners=r.owners; S.stages=r.stages; S.me=r.me||''; if(S.sel==='__'+'INIT__'||!S.sel){var f=shown()[0]||S.list[0]; S.sel=f?f.key:'';} if(S.sel) load(S.sel); else {renderList(); el('main').innerHTML='<div class="empty">문의가 없습니다</div>';} });
+</script></body></html>
+`;
+
+// ── 휴대폰 조회 화면 (조회 전용): 웹 앱 주소 + ?view=m ──
+// 접근: "다음 사용자 인증 정보로 실행 = 웹 앱에 액세스하는 사용자" 배포에서만 열림(보는 사람 본인 권한으로 시트를 읽음).
+// 기존 공개 배포(본인 권한 실행)로 열면 거부 → 홈페이지 접수용 배포로는 고객 정보가 보이지 않음
+function mobileUser_() {
+  let me = '', eff = '';
+  try { me = String(Session.getActiveUser().getEmail() || '').toLowerCase(); eff = String(Session.getEffectiveUser().getEmail() || '').toLowerCase(); } catch (err) {}
+  if (!me || me !== eff) return '';
+  if (isOwner_(me)) return me;
+  try { // 권한 관리 탭 "사용 중"인 계정만
+    const sh = ss_().getSheetByName(ACL_SHEET), c = cols_(sh);
+    const ok = sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), sh.getLastColumn()).getValues().some((r) => String(r[c['구글 계정'] - 1]).trim().toLowerCase() === me && String(r[c['상태'] - 1]).trim() === '사용 중');
+    return ok ? me : '';
+  } catch (err) { return ''; }
+}
+function mobileView_() {
+  // 거부는 반드시 일반 텍스트(ContentService)로: HtmlService 화면을 내보내면 google.script.run 연결이 생겨
+  // 공개 배포(본인 권한 실행)에서 외부인이 서버 함수를 소유자 권한으로 부를 수 있음
+  if (!mobileUser_()) return ContentService.createTextOutput('SMG 문의 조회\n\n이 화면을 볼 권한이 없습니다.\n문의 시트를 공유받은 회사 구글 계정으로 로그인한 뒤, 안내받은 휴대폰 조회 주소로 다시 열어 주세요.');
+  return HtmlService.createHtmlOutput(MOBILE_HTML).setTitle('SMG 문의 조회').addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
+}
+function mobileData() {
+  const me = mobileUser_(); if (!me) throw new Error('권한이 없습니다. 회사 구글 계정으로 다시 열어 주세요.');
+  const d = detailRows_(), c = d.c, today = new Date(); today.setHours(0, 0, 0, 0);
+  const hs = histSheet_(), hv = hs.getLastRow() < 2 ? [] : hs.getRange(2, 1, hs.getLastRow() - 1, HIST_LABELS.length).getValues(), by = {};
+  hv.forEach((x) => { if (histEmpty_(x) && !String(x[7] || '').trim()) return; const k = inqKey_(x[1]); (by[k] = by[k] || []).push(x); });
+  // 최근 접수 순. 진행 중은 전부, 완료·해당 없음은 남는 칸(전체 300건)까지만
+  const rows = d.v.filter((r) => String(r[c[FIELDS.company] - 1] || '').trim() && r[c[FIELDS.time] - 1]).reverse().map((r) => ({ r: r, o: inqView_(c, r) }));
+  let room = Math.max(300 - rows.filter((x) => x.o.open).length, 0);
+  const list = rows.filter((x) => x.o.open || room-- > 0).map((x) => {
+    const r = x.r, o = x.o, g = (h) => (c[h] ? r[c[h] - 1] : ''), nx = asDate_(g(H.next));
+    return Object.assign(o, { time: dtxt_(g(FIELDS.time), 'yyyy-MM-dd HH:mm'), type: String(g(FIELDS.type) || ''), name: String(g(FIELDS.name) || ''), title: String(g(FIELDS.title) || ''),
+      phone: String(g(FIELDS.phone) || ''), email: String(g(FIELDS.email) || ''), qty: String(g(FIELDS.qty) || ''), message: String(g(FIELDS.message) || ''),
+      item: String(catName_(g(FIELDS.product)) || g(FIELDS.items) || ''), memo: String(g(H.memo) || ''), next: nx ? dtxt_(nx, 'MM-dd(E)') : '', late: !!(nx && nx < today && o.open),
+      todo: !!(nx && nx.getTime() === today.getTime() && o.open), replied: g(H.replied) ? dtxt_(g(H.replied), 'MM-dd') : '', dueFull: g(H.due) ? dtxt_(g(H.due), 'MM-dd(E)') : '',
+      hist: (by[o.key] || []).slice().sort((a, b) => String(inqKey_(b[0])).localeCompare(String(inqKey_(a[0])))).map((x) => ({ at: dtxt_(x[0], 'MM-dd HH:mm'), owner: String(x[3] || ''), stage: String(x[4] || ''),
+        next: x[5] ? dtxt_(x[5], 'MM-dd') : '', replied: x[6] ? dtxt_(x[6], 'MM-dd') : '', memo: String(x[7] || ''), by: String(x[8] || '') })) });
+  });
+  return { me: userName_(me), list: list, at: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'MM-dd HH:mm') };
+}
+// 휴대폰 조회 화면 (HTML). 수정 시 저장소 docs/inquiry-board-apps-script.gs 에서
+const MOBILE_HTML = String.raw`<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><base target="_top">
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--ink:#0f172a;--sub:#64748b;--line:#e2e8f0;--brand:#1e3a8a;--red:#dc2626;--amber:#d97706;--green:#059669;--indigo:#4f46e5}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:'Pretendard','Noto Sans KR','Apple SD Gothic Neo','Malgun Gothic',sans-serif;font-size:16px;line-height:1.45}
+button{font:inherit;color:inherit}
+.top{position:relative;z-index:5;background:var(--brand);color:#fff;padding:calc(10px + env(safe-area-inset-top)) 16px 10px}
+.top .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.top h1{font-size:18px;margin:0}.top .at{font-size:13px;opacity:.85}
+.rf{border:1px solid rgba(255,255,255,.45);background:transparent;color:#fff;border-radius:999px;padding:8px 14px;font-size:15px;min-height:44px}.rf:disabled{opacity:.6}
+.sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.sum button{border:0;border-radius:10px;padding:8px 6px;background:rgba(255,255,255,.12);color:#fff;text-align:left}
+.sum b{display:block;font-size:22px;line-height:1.1}.sum span{font-size:13px;opacity:.95}
+.sum button.on{background:#fff;color:var(--brand)}
+.bar{position:sticky;top:0;z-index:4;background:var(--bg);padding:10px 16px 6px}
+.tabs{display:flex;gap:6px}.tab{flex:1;border:1px solid var(--line);background:#fff;border-radius:999px;padding:8px 4px;font-size:15px;min-height:44px;color:var(--sub)}
+.tab.on{background:var(--ink);border-color:var(--ink);color:#fff;font-weight:700}
+.q{width:100%;margin-top:8px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit;font-size:16px;background:#fff}
+.list{padding:4px 16px 40px}
+.card{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-left:6px solid var(--indigo);border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.card.over{border-left-color:var(--red)}.card.late{border-left-color:var(--amber)}.card.done{border-left-color:#cbd5e1;opacity:.85}
+.card .co{font-size:17px;font-weight:800;margin:4px 0 2px;word-break:keep-all;overflow-wrap:anywhere}
+.card .mt{font-size:14.5px;color:var(--sub)}
+.card .ft{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:6px;font-size:14.5px}
+.chip{display:inline-block;font-size:13px;font-weight:700;border-radius:999px;padding:2px 9px;background:#eef2ff;color:#3730a3}
+.c-over{background:#fee2e2;color:#b91c1c}.c-late{background:#fef3c7;color:#92400e}.c-new{background:#dbeafe;color:#1d4ed8}.c-done{background:#f1f5f9;color:#475569}.c-todo{background:#dcfce7;color:#166534}
+.red{color:var(--red);font-weight:700}.amb{color:var(--amber);font-weight:700}.mute{color:var(--sub)}
+.clr{border:1px solid var(--brand);background:#fff;color:var(--brand);border-radius:999px;padding:8px 14px;font-size:15px;font-weight:700;min-height:44px}
+.fn{font-size:14.5px;color:#334155;background:#e0e7ff;border-radius:10px;padding:8px 12px;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px}.fn .clr{min-height:36px;padding:4px 12px;font-size:14px}
+.empty{text-align:center;color:#475569;padding:48px 16px}
+.dv{position:fixed;inset:0;z-index:10;background:var(--bg);overflow:auto;display:none}.dv.on{display:block}
+.dv .hd{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--line);padding:calc(8px + env(safe-area-inset-top)) 12px 10px;display:flex;align-items:center;gap:8px;z-index:2}
+.back{border:0;background:#f1f5f9;border-radius:999px;padding:8px 14px;font-size:15px;font-weight:700;white-space:nowrap;flex-shrink:0;min-height:44px}
+.dv .hd .t{font-weight:800;font-size:16px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sec{background:#fff;border:1px solid var(--line);border-radius:12px;margin:12px 16px;padding:14px}
+.sec h3{margin:0 0 10px;font-size:13.5px;color:var(--brand)}
+.big{font-size:20px;font-weight:800;margin:0 0 6px;word-break:keep-all;overflow-wrap:anywhere}
+.acts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 16px 0}
+.act{display:flex;flex-direction:column;align-items:center;gap:2px;text-decoration:none;color:var(--brand);background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 4px;font-size:13px;font-weight:700}
+.act i{font-style:normal;font-size:20px}.act.off{opacity:.35;pointer-events:none}
+.kv{display:grid;grid-template-columns:88px 1fr;gap:8px 10px;font-size:15px}.kv dt{color:var(--sub);font-size:14.5px}.kv dd{margin:0;word-break:break-all}
+.msg{white-space:pre-wrap;font-size:15px;line-height:1.6;background:#f8fafc;border-radius:8px;padding:10px 12px}
+.tl{border-left:2px solid var(--line);margin-left:6px;padding-left:14px}
+.ev{position:relative;padding-bottom:14px}.ev:before{content:"";position:absolute;left:-21px;top:5px;width:10px;height:10px;border-radius:50%;background:#fff;border:2px solid var(--brand)}
+.ev:first-child:before{background:var(--amber);border-color:var(--amber)}
+.ev .w{font-size:13.5px;color:var(--sub)}.ev .m{white-space:pre-wrap;font-size:15px;margin-top:3px}.ev .tg{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.note{font-size:13px;color:var(--sub);margin:12px 16px 28px;line-height:1.6}
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 16px;border-radius:999px;font-size:14px;opacity:0;transition:.2s;z-index:20;white-space:nowrap}.toast.on{opacity:1}
+</style></head><body>
+<div class="top" id="top"><div class="row"><div><h1>SMG 문의 조회</h1><div class="at" id="at">불러오는 중…</div></div><button class="rf" id="rf">새로고침</button></div>
+<div class="sum" id="sum"></div></div>
+<div class="bar" id="bar"><div class="tabs" id="tabs"></div><input class="q" id="q" type="search" placeholder="회사·고객·제품·담당자 검색"></div>
+<div class="list" id="list"><div class="empty">불러오는 중…</div></div>
+<div class="dv" id="dv"></div>
+<div class="toast" id="toast"></div>
+<script>
+var S={list:[],me:'',tab:'open',focus:'',q:''};
+function el(id){return document.getElementById(id);}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function toast(t){var e=el('toast');e.textContent=t;e.className='toast on';clearTimeout(toast.t);toast.t=setTimeout(function(){e.className='toast';},2200);}
+function rank(x){return x.over?0:x.late?1:x.todo?2:x.open?3:4;}
+function mine(x){return S.me&&x.owner===S.me;}
+function pool(){
+  var a=S.list.filter(function(x){
+    if(S.tab==='mine'&&!(mine(x)&&x.open))return false; if(S.tab==='open'&&!x.open)return false;
+    if(S.focus==='over'&&!x.over)return false; if(S.focus==='late'&&!(x.late||x.todo))return false; if(S.focus==='new'&&!(x.open&&!x.owner))return false;
+    return !S.q||(x.company+' '+x.product+' '+x.item+' '+x.owner+' '+x.team+' '+x.name+' '+x.phone).toLowerCase().indexOf(S.q)>=0; });
+  return a.map(function(x,i){return [x,i];}).sort(function(p,q){return rank(p[0])-rank(q[0])||p[1]-q[1];}).map(function(p){return p[0];});
+}
+function stChip(x){ if(x.over)return '<span class="chip c-over">회신 기한 초과</span>'; if(x.late)return '<span class="chip c-late">조치일 지남</span>'; if(x.todo)return '<span class="chip c-todo">오늘 조치</span>';
+  if(!x.open)return '<span class="chip c-done">'+esc(/^해당 없음/.test(x.stage)?'해당 없음':'완료')+'</span>'; if(x.status==='신규')return '<span class="chip c-new">신규</span>'; return '<span class="chip">진행 중</span>'; }
+function drawTop(){
+  var o=S.list.filter(function(x){return x.open;}), n={over:o.filter(function(x){return x.over;}).length, late:o.filter(function(x){return x.late||x.todo;}).length, nw:o.filter(function(x){return !x.owner;}).length};
+  el('sum').innerHTML=[['over',n.over,'회신 기한 초과'],['late',n.late,'조치일 지남·오늘'],['new',n.nw,'담당 미지정']].map(function(s){return '<button data-f="'+s[0]+'" class="'+(S.focus===s[0]?'on':'')+'"><b>'+s[1]+'</b><span>'+s[2]+'</span></button>';}).join('');
+  var m=S.list.filter(function(x){return mine(x)&&x.open;}).length;
+  el('tabs').innerHTML=(S.me?[['mine','내 담당 '+m]]:[]).concat([['open','진행 중 '+o.length],['all','전체 '+S.list.length]]).map(function(t){return '<button class="tab'+(S.tab===t[0]?' on':'')+'" data-t="'+t[0]+'">'+esc(t[1])+'</button>';}).join('');
+}
+function drawList(){
+  var a=pool();
+  el('list').innerHTML=a.length?a.map(function(x){
+    var cls=x.over?'over':x.late?'late':!x.open?'done':'';
+    var when=x.open?(x.over?'<span class="red">회신 기한 '+esc(x.due)+'</span>':x.next?'<span class="'+(x.late?'amb':'')+'">다음 조치 '+esc(x.next)+'</span>':'<span class="mute">회신 기한 '+esc(x.due||'-')+'</span>'):'<span class="mute">'+esc(x.time.slice(5,10))+' 접수</span>';
+    return '<button class="card '+cls+'" data-k="'+esc(x.key)+'">'+stChip(x)+(x.stage&&x.open?' <span class="chip c-done">'+esc(x.stage)+'</span>':'')+
+      '<div class="co">'+esc(x.company)+'</div><div class="mt">'+esc([x.product||x.item,x.name&&(x.name+(x.title?' '+x.title:'')),S.tab==='mine'?'':x.team,x.time.slice(5,10)+' 접수'].filter(Boolean).join(' · '))+'</div>'+
+      '<div class="ft"><span>'+(x.owner?'👤 '+esc(x.owner):'<span class="red">👤 담당 미지정</span>')+'</span>'+when+'</div></button>';
+  }).join(''):'<div class="empty">'+(S.q||S.focus?'조건에 맞는 문의가 없습니다<br><br><button class="rf clr" data-clear="1">조건 지우기</button>':S.tab==='mine'?'내가 맡은 미처리 문의가 없습니다':'해당 문의가 없습니다')+'</div>';
+  if(S.focus&&a.length)el('list').insertAdjacentHTML('afterbegin','<div class="fn">전체 진행 중 문의 중 「'+esc(FL[S.focus])+'」 '+a.length+'건 <button class="clr" data-clear="1">필터 해제</button></div>');
+}
+var FL={over:'회신 기한 초과',late:'조치일 지남·오늘',new:'담당 미지정'};
+function draw(){drawTop();drawList();}
+function find(k){for(var i=0;i<S.list.length;i++)if(S.list[i].key===k)return S.list[i];return null;}
+function openDetail(k){
+  var x=find(k); if(!x){closeDetail();return;}
+  var tel=String(x.phone||'').replace(/[^0-9+]/g,''), mail=/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(x.email)?x.email:'';
+  var kv=function(k,v){return v?'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>':'';};
+  var tl=x.hist.map(function(h){var tg=[h.owner?'<span class="chip c-done">👤 '+esc(h.owner)+'</span>':'',h.stage?'<span class="chip">'+esc(h.stage)+'</span>':'',h.next?'<span class="chip c-late">다음 '+esc(h.next)+'</span>':'',h.replied?'<span class="chip c-todo">회신 '+esc(h.replied)+'</span>':''].join('');
+    return '<div class="ev"><div class="w">'+esc(h.at)+(h.by?' · '+esc(h.by):'')+'</div>'+(tg?'<div class="tg">'+tg+'</div>':'')+(h.memo?'<div class="m">'+esc(h.memo)+'</div>':'')+'</div>';}).join('');
+  el('dv').innerHTML='<div class="hd"><button class="back" id="back">← 목록</button><div class="t">'+esc(x.company)+'</div></div>'+
+   '<div class="sec"><div>'+stChip(x)+(x.stage?' <span class="chip c-done">'+esc(x.stage)+'</span>':'')+'</div><div class="big" style="margin-top:8px">'+esc(x.company)+'</div>'+
+     '<dl class="kv">'+kv('담당',x.owner||'미지정')+kv('담당 팀',x.team)+kv('회신 기한',x.dueFull+(x.over?' (초과)':''))+kv('회신일',x.replied)+kv('다음 조치',x.next+(x.late?' (지남)':''))+kv('최근 메모',x.memo)+'</dl></div>'+
+   '<div class="acts"><a class="act'+(tel?'':' off')+'" href="'+(tel?'tel:'+esc(tel):'#')+'"><i>📞</i>전화</a><a class="act'+(mail?'':' off')+'" href="'+(mail?'mailto:'+esc(mail):'#')+'"><i>✉️</i>메일</a><button class="act'+(tel||mail?'':' off')+'" id="cp"><i>📋</i>연락처 복사</button></div>'+
+   '<div class="note" style="margin:8px 16px 0">조회 전용 · 진행 입력은 PC 시트 📋 문의 관리 → 문의 상세 열기</div>'+
+   '<div class="sec"><h3>고객 정보</h3><dl class="kv">'+kv('고객',x.name+(x.title?' '+x.title:''))+kv('연락처',x.phone)+kv('이메일',x.email)+kv('유형',x.type)+kv('관심 제품',x.item||x.product)+kv('수량·납기',x.qty)+kv('접수',x.time)+'</dl></div>'+
+   '<div class="sec"><h3>고객 문의 내용</h3><div class="msg">'+esc(x.message||'(내용 없음)')+'</div></div>'+
+   '<div class="sec"><h3>처리 이력 '+x.hist.length+'건 (최신순)</h3>'+(tl?'<div class="tl">'+tl+'</div>':'<div class="mute">이력 없음</div>')+'</div>'+
+   '';
+  el('dv').className='dv on'; el('dv').scrollTop=0; document.body.style.overflow='hidden';
+  el('back').onclick=goBack;
+  el('cp').onclick=function(){copy([x.name+(x.title?' '+x.title:''),x.company,x.phone,x.email].filter(Boolean).join(' / '));};
+}
+function closeDetail(){el('dv').className='dv';document.body.style.overflow='';}
+// 화면 이동: Apps Script 웹 앱은 iframe 안이라 google.script.history 사용(주소창·휴대폰 뒤로가기 연동). 없으면(로컬 확인) location.hash
+var GH=(window.google&&google.script&&google.script.history)||null, depth=0;
+function route(h){var m=/^k=(.+)$/.exec(h||''); if(m)openDetail(decodeURIComponent(m[1])); else closeDetail();}
+function go(k){if(GH){GH.push({k:k},null,'k='+encodeURIComponent(k));depth++;openDetail(k);}else location.hash='k='+encodeURIComponent(k);}
+function goBack(){if(!GH){history.back();return;} if(depth>0)history.back(); else {GH.replace(null,null,'');closeDetail();}}
+function routeNow(){if(GH&&google.script.url)google.script.url.getLocation(function(l){route(l.hash);}); else route(location.hash.slice(1));}
+if(GH)GH.setChangeHandler(function(e){depth=Math.max(0,depth-1);route(e.location&&e.location.hash);}); else window.addEventListener('hashchange',function(){route(location.hash.slice(1));});
+function copy(t){var ok=function(){toast('연락처를 복사했습니다');};
+  try{if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(ok,function(){fb(t,ok);});return;}}catch(e){} fb(t,ok);}
+function fb(t,ok){var a=document.createElement('textarea');a.value=t;a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();try{document.execCommand('copy');ok();}catch(e){toast('복사하지 못했습니다');}document.body.removeChild(a);}
+function load(){
+  el('at').textContent='불러오는 중…'; el('rf').disabled=true; el('rf').textContent='불러오는 중…';
+  google.script.run.withSuccessHandler(function(r){ S.list=r.list||[]; S.me=r.me||''; if(S.tab==='open'&&S.me&&!load.done&&S.list.some(function(x){return mine(x)&&x.open;}))S.tab='mine'; load.done=true;
+      el('at').textContent=r.at+' 기준'+(S.me?' · '+S.me:''); el('rf').disabled=false; el('rf').textContent='새로고침'; el('bar').style.display=''; draw(); routeNow(); })
+    .withFailureHandler(function(e){ el('rf').disabled=false; el('rf').textContent='새로고침'; el('at').textContent='불러오지 못함'; el('bar').style.display='none'; el('list').innerHTML='<div class="empty">'+esc((e&&e.message)||'오류')+'<br><br><button class="clr" data-reload="1">다시 불러오기</button></div>'; })
+    .mobileData();
+}
+el('sum').onclick=function(e){var b=e.target.closest('button');if(!b)return;var f=b.getAttribute('data-f');S.focus=S.focus===f?'':f;if(S.focus)S.tab='open';draw();window.scrollTo(0,0);};
+el('tabs').onclick=function(e){var b=e.target.closest('.tab');if(!b)return;S.tab=b.getAttribute('data-t');S.focus='';draw();window.scrollTo(0,0);};
+el('q').oninput=function(){S.q=this.value.trim().toLowerCase();drawList();};
+el('list').onclick=function(e){if(e.target.closest('[data-clear]')){S.q='';S.focus='';el('q').value='';draw();return;}if(e.target.closest('[data-reload]')){load();return;}var c=e.target.closest('.card');if(c)go(c.getAttribute('data-k'));};
+el('rf').onclick=load;
+window.addEventListener('resize',function(){document.documentElement.style.setProperty('--topH',el('top').offsetHeight+'px');});
+load();
 </script></body></html>
 `;
