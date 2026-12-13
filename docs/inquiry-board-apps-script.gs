@@ -30,6 +30,14 @@ const FIELDS = { time: '접수일시', status: '상태', source: '경로', type:
 // 홈페이지 제품 카테고리 id → 시트 표기 (설정 탭 "제품 분류 → 담당 팀" 표와 같은 이름)
 const CAT = { temperature: '온도센서', thermowell: '써모웰', heater: '히터', pressure: '압력 트랜스미터', 'cable-bushing': '케이블 부싱', feedthrough: '피드스루' };
 function catName_(v) { return String(v || '').split(',').map((x) => CAT[x.trim()] || x.trim()).filter(Boolean).join(', '); }
+// 제품을 고르지 않은 문의: 제목·견적품목·내용의 키워드로 제품 분류를 추정 (2개까지 공동 담당, 3개 이상·무관이면 비움 → 관리자 확인)
+const CAT_WORDS = [['온도센서', /열전대|thermocouple|\brtd\b|pt\s?-?(100|1000)\b|온도\s*센서|온도계|temperature\s*(sensor|probe)|\btr\d{2}\b/i], ['써모웰', /써모웰|thermowell|thermo\s?well|보호관/i], ['히터', /히터|heater|히팅|heating/i],
+  ['압력 트랜스미터', /압력\s*(트랜스미터|센서|전송기)|pressure\s*(transmitter|sensor)|트랜스미터|transmitter/i], ['케이블 부싱', /부싱|bushing|글랜드|gland/i], ['피드스루', /피드\s?스루|feed\s?-?through/i]];
+function guessCat_(d) {
+  const txt = [d.subject, d.items, d.message, d.product].filter(Boolean).join('\n');
+  const hit = CAT_WORDS.filter((w) => w[1].test(txt)).map((w) => w[0]);
+  return hit.length >= 1 && hit.length <= 2 ? hit.join(', ') : '';
+}
 const KEYS = Object.keys(FIELDS), LABELS = KEYS.map((k) => FIELDS[k]);
 const NA_STAGE = /^해당 없음/; // 진행 단계 "해당 없음(영업 제안·스팸)" → 상태 완료, 알림·지표 제외
 const REPLIED_STAGES = ['견적 발송', '협의 중', '수주', '진행 종료(고객 사유)', '진행 종료(당사 사유)', '실주']; // 기본값. 설정 탭 "진행 단계·회신으로 봄" 표가 있으면 그 표를 따름
@@ -272,6 +280,7 @@ function doPost(e) {
       if (!d.company && !d.email && !d.message) return json_({ ok: false });
       if (d.source === 'download') return json_({ ok: true }); // 다운로드 신청은 위 "다운로드 이력"으로만 기록 (문의 탭은 견적·기술 문의 전용)
       if (isDup_(d)) return json_({ ok: true, dup: true }); // 같은 내용 연속 접수(새로고침·스팸) 1건만
+      let guessed = ''; if (!catName_(d.category)) { guessed = guessCat_(d); if (guessed) d.category = guessed; } // 제품 미선택 → 키워드로 추정
       const sh = sheet_(), c = cols_(sh), r = nextRow_(sh, c);
       KEYS.forEach((k) => {
         const col = c[FIELDS[k]]; if (!col) return;
@@ -280,7 +289,7 @@ function doPost(e) {
       if (c[H.updated]) sh.getRange(r, c[H.updated]).setValue(now);
       newRow = upsertClient_(d, 'inquiry', now); clTeam_(d.company, catTeams_(catName_(d.category)));
       inq = { sh: sh, c: c, r: r };
-      try { const o0 = rowObj_(sh, c, r); histAdd_(o0, '홈페이지 ' + (String(o0[FIELDS.type] || '문의')) + ' 접수' + (o0[FIELDS.product] || o0[FIELDS.items] ? ' — ' + String(o0[FIELDS.items] || o0[FIELDS.product]).slice(0, 60) : ''), '', d.source === 'chat' ? '홈페이지 채팅' : '홈페이지'); } catch (err) {} // 진행 이력: 접수 기록
+      try { const o0 = rowObj_(sh, c, r); histAdd_(o0, '홈페이지 ' + (String(o0[FIELDS.type] || '문의')) + ' 접수' + (o0[FIELDS.product] || o0[FIELDS.items] ? ' — ' + String(o0[FIELDS.items] || o0[FIELDS.product]).slice(0, 60) : '') + (guessed ? ' · 제품 자동 분류(키워드): ' + guessed : ''), '', d.source === 'chat' ? '홈페이지 채팅' : '홈페이지'); } catch (err) {} // 진행 이력: 접수 기록
     }
   } finally { lock.releaseLock(); }
   if (inq) { try { newInquiryMail_(inq.sh, inq.c, inq.r); } catch (err) {} } // 담당 팀·관리자 알림
