@@ -199,9 +199,16 @@ function teamMails_() { // 설정 탭 "알림 팀"·"알림 사용"·"알림 메
 function kday_(d) { return '일월화수목금토'.charAt(Number(Utilities.formatDate(d, Session.getScriptTimeZone(), 'u')) % 7); } // 요일 한글 (u: 1=월 … 7=일)
 function fmtD_(d) { return d instanceof Date ? Utilities.formatDate(d, Session.getScriptTimeZone(), 'MM-dd') + '(' + kday_(d) + ')' : String(d || ''); }
 // 알림 메일 보낸 사람 이름 (발신 주소는 시트 소유 계정으로 고정됨). 설정 탭 운영 설정 "알림 발신자 이름"으로 변경 가능
+// 휴대폰 화면 주소: 설정 탭 운영 설정 "휴대폰 화면 주소"에 배포 B 웹앱 주소를 넣으면 알림·보고 메일 끝에 링크가 붙음 (코드에는 주소를 두지 않음)
+const CFG_MOBILE = '휴대폰 화면 주소';
+function mobileLink_() {
+  try { const u = String(cfg_()[CFG_MOBILE] || '').trim().replace(/[?#].*$/, ''); return /^https:\/\/script\.google\.com\/[A-Za-z0-9_\-\/.]+$/.test(u) ? u + '?view=m' : ''; } catch (err) { return ''; }
+}
 function mail_(to, subject, body) {
   if (!to) return false;
   let name = 'SMG 홈페이지 문의'; try { name = String(cfg_()[CFG.sender] || '').trim() || name; } catch (err) {}
+  const ml = /^\[(주의|주간 보고)\]/.test(String(subject)) ? '' : mobileLink_(); // 관리자용 오류 메일에는 붙이지 않음
+  if (ml) body = String(body) + '\n\n📱 휴대폰에서 보기·입력: ' + ml;
   try { MailApp.sendEmail({ to: to, subject: String(subject).slice(0, 200), body: body, name: name }); return true; } catch (err) { return false; }
 }
 // 문의 탭은 1시간마다 정렬되어 행 번호가 바뀌므로, 메일 링크는 현황 탭으로 연결 (현황에서 회사명 클릭 → 해당 행)
@@ -710,16 +717,16 @@ function weeklyReportMail_(pv) {
   catch (err) { mail_(notifyAdmin_(), '[주간 보고] PDF 생성 실패 ' + (R ? R.label : ''), String(err)); return; }
   if (pages > 1) { try { mail_(notifyAdmin_(), '[주간 보고] PDF가 A4 한 장을 넘음 (' + pages + '쪽)', '표 줄 수를 가장 적게 줄여도 한 장을 넘었습니다. 이번 PDF는 그대로 발송됩니다. 내용이 많은 주이니 보고 탭과 함께 확인해 주세요.'); } catch (e) {} }
   const nNew = D.newW.length, nDl = D.dlW.reduce((a, x) => a + x.n, 0), sh = ss_().getSheetByName(WEEKLY_TAB);
-  const link = ss_().getUrl() + (sh ? '#gid=' + sh.getSheetId() : '');
+  const link = ss_().getUrl() + (sh ? '#gid=' + sh.getSheetId() : ''), mlink = mobileLink_();
   const lines = ['SMG 홈페이지 ' + R.label + ' 주간 보고를 PDF로 첨부합니다.', '',
     '· 신규 문의 ' + nNew + '건 · 자료 다운로드 ' + nDl + '건 · 방문자 ' + D.k.visW + '명',
-    '· 진행 확인 ' + R.actions + '건 (PDF 2번 항목 참고)', '', '실시간 현황(보고 탭): ' + link, '※ 고객 정보 포함 — 외부 공유 금지'];
+    '· 진행 확인 ' + R.actions + '건 (PDF 2번 항목 참고)', '', '실시간 현황(보고 탭): ' + link].concat(mlink ? ['📱 휴대폰에서 보기·입력: ' + mlink] : [], ['※ 고객 정보 포함 — 외부 공유 금지']);
   const pvNote = '[미리보기 — 관리자에게만 보냄. ' + cfgNum_(WEEKLY_HOUR, 8, 0, 23) + '시 이후 받는 사람 전원에게 발송됨. 보내지 않으려면 설정 탭 "주간 보고 발송"을 "중지"로 바꾸세요]';
   const htmlBody = (pv ? '<p style="color:#92400e;font-size:12px">' + pvNote + '</p>' : test ? '<p style="color:#92400e;font-size:12px">[테스트 발송 — 관리자에게만 보냄. 설정 탭 "주간 보고 발송"을 "발송"으로 바꾸면 받는 사람 전원에게 나감]</p>' : '') +
     '<div style="font-family:\'Malgun Gothic\',sans-serif;font-size:14px;line-height:1.7">SMG 홈페이지 <b>' + esc_(R.label) + '</b> 주간 보고를 PDF로 첨부합니다.<br><br>' +
     '· 신규 문의 <b>' + nNew + '</b>건 · 자료 다운로드 <b>' + nDl + '</b>건 · 방문자 <b>' + D.k.visW + '</b>명<br>' +
     '· 진행 확인 <b style="color:#b45309">' + R.actions + '</b>건 (PDF 2번 항목 참고)<br><br>' +
-    '<a href="' + link + '">실시간 현황 보기 (보고 탭)</a><br><span style="color:#64748b;font-size:12px">※ 고객 정보 포함 — 외부 공유 금지</span></div>';
+    '<a href="' + link + '">실시간 현황 보기 (보고 탭)</a><br>' + (mlink ? '<a href="' + mlink + '">📱 휴대폰에서 보기·입력</a><br>' : '') + '<span style="color:#64748b;font-size:12px">※ 고객 정보 포함 — 외부 공유 금지</span></div>';
   let name = 'SMG 홈페이지 문의'; try { name = String(cfg[CFG.sender] || '').trim() || name; } catch (err) {}
   MailApp.sendEmail({ to: to, subject: (pv ? '[미리보기] ' : test ? '[테스트] ' : '') + '[SMG 홈페이지 주간 보고] ' + R.label + ' · 신규 문의 ' + nNew + ' · 다운로드 ' + nDl + ' · 진행 확인 ' + R.actions,
     body: (pv ? pvNote + '\n\n' : test ? '[테스트 발송 — 관리자에게만 보냄]\n\n' : '') + lines.join('\n'), htmlBody: htmlBody, name: name, attachments: [pdf] });
