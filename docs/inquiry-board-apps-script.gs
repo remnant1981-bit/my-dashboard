@@ -1560,7 +1560,7 @@ function closeDetail(){S.sel='';document.body.style.overflow='';if(PCQ.matches){
 var GH=(window.google&&google.script&&google.script.history)||null, depth=0;
 function route(h){var m=/^k=(.+)$/.exec(h||''); if(m)openDetail(decodeURIComponent(m[1])); else closeDetail();}
 function go(k){if(GH&&PCQ.matches&&depth>0){GH.replace({k:k},null,'k='+encodeURIComponent(k));openDetail(k);}else if(GH){GH.push({k:k},null,'k='+encodeURIComponent(k));depth++;openDetail(k);}else location.hash='k='+encodeURIComponent(k);}
-function goBack(){if(!GH){history.back();return;} if(depth>0)history.back(); else {GH.replace(null,null,'');closeDetail();}}
+function goBack(){if(!GH){history.back();return;} if(depth>1){history.back();return;} closeDetail(); if(depth>0)history.back(); else GH.replace(null,null,'');}
 function routeNow(){if(GH&&google.script.url)google.script.url.getLocation(function(l){route(l.hash);}); else route(location.hash.slice(1));}
 if(GH)GH.setChangeHandler(function(e){depth=Math.max(0,depth-1);route(e.location&&e.location.hash);}); else window.addEventListener('hashchange',function(){route(location.hash.slice(1));});
 function copy(t){var ok=function(){toast('연락처를 복사했습니다');};
