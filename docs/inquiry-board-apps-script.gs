@@ -1448,9 +1448,10 @@ button{font:inherit;color:inherit}
 @media(min-width:1024px){
 html,body{height:100%;overflow:hidden}
 .top{padding-left:24px;padding-right:24px}.sum{max-width:760px}
-.wrap{display:grid;grid-template-columns:minmax(380px,34%) 1fr;gap:16px;padding:0 24px;height:calc(100vh - var(--topH,120px))}
-.lp{overflow:auto;min-height:0}.bar{padding:12px 4px 6px}.list{padding:4px 4px 40px}
-.dv{position:static;display:block;inset:auto;z-index:auto;align-self:start;height:calc(100vh - var(--topH,120px) - 24px);margin:12px 0;border:1px solid var(--line);border-radius:12px;overflow:auto}
+.wrap{display:grid;grid-template-columns:270px minmax(340px,1fr) minmax(420px,1.25fr);grid-template-rows:minmax(0,1fr);gap:16px;padding:0 24px;height:calc(100vh - var(--topH,120px))}
+.lp{display:contents}.bar{grid-column:1;overflow:auto;min-height:0;padding:12px 0 24px}.list{grid-column:2;overflow:auto;min-height:0;padding:12px 4px 40px}
+.tabs{flex-wrap:wrap}.tab{flex:1 1 44%}.fpn{grid-template-columns:1fr}
+.dv{grid-column:3;position:static;display:block;inset:auto;z-index:auto;align-self:start;height:calc(100vh - var(--topH,120px) - 24px);margin:12px 0;border:1px solid var(--line);border-radius:12px;overflow:auto}
 .dv .hd{border-radius:12px 12px 0 0}.dv .back{display:none}.dv .empty{padding:120px 16px}
 }
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 16px;border-radius:999px;font-size:14px;opacity:0;transition:.2s;z-index:20;white-space:nowrap}.toast.on{opacity:1}
@@ -1524,7 +1525,7 @@ function drawFilter(){
     return '<div><label>'+d[1]+'</label><select data-fk="'+d[0]+'"'+(S.f[d[0]]?' class="on"':'')+'>'+o+'</select></div>';}).join('');
 }
 function setTop(){document.documentElement.style.setProperty('--topH',el('top').offsetHeight+'px');}
-function top0(){window.scrollTo(0,0);el('lp').scrollTop=0;}
+function top0(){window.scrollTo(0,0);el('lp').scrollTop=0;el('list').scrollTop=0;}
 function markSel(){var c=document.querySelectorAll('#list .card');for(var i=0;i<c.length;i++){c[i].classList.toggle('sel',PCQ.matches&&c[i].getAttribute('data-k')===S.sel);}}
 function draw(){drawTop();drawFilter();drawList();setTop();}
 function find(k){for(var i=0;i<S.list.length;i++)if(S.list[i].key===k)return S.list[i];return null;}
