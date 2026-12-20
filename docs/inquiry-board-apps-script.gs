@@ -680,7 +680,9 @@ function weeklyHtml_(D, test, lv) {
   const MK = '<span style="color:#ea580c">● </span>', HLC = '#fde68a';
   const cell = (x, on, extra, first) => '<td' + (on ? ' bgcolor="' + HLC + '"' : '') + ' style="' + td + (on ? ';font-weight:bold;background-color:' + HLC : '') + (extra || '') + '">' + (on && first ? MK : '') + x + '</td>';
   const tag = (t, bg, fg) => '<span style="font-size:10px;font-weight:bold;color:' + fg + '">' + E(t) + '</span>';
-  const h2 = (t) => '<div style="font-size:13px;font-weight:bold;color:#1e3a8a;margin:7px 0 3px;padding-bottom:2px;border-bottom:2px solid #1e3a8a">' + t + '</div>';
+  // 제목: 문서 변환(구글 문서 경유 PDF)이 div 위·아래 여백을 무시하는 경우가 있어, 표 칸 높이로 간격을 고정함 (위 10 · 아래 4)
+  const sp = (n) => '<tr><td height="' + n + '" style="height:' + n + 'px;font-size:1px;line-height:1px;padding:0;border:0">&nbsp;</td></tr>';
+  const h2 = (t) => '<table style="border-collapse:collapse;width:100%">' + sp(10) + '<tr><td style="font-size:13px;font-weight:bold;color:#1e3a8a;padding:0 0 2px 0;border-bottom:2px solid #1e3a8a">' + t + '</td></tr>' + sp(4) + '</table>';
   const tbl = (heads, rows) => '<table style="border-collapse:collapse;width:100%"><tr>' + heads.map((x) => '<th style="' + th + '">' + x + '</th>').join('') + '</tr>' + rows.join('') + '</table>';
   const none = (n) => '<tr><td colspan="' + n + '" style="' + td + ';color:#94a3b8">없음</td></tr>';
   const kpi = (lb, v, u, m) => '<td style="width:25%;padding:4px 12px;border:1px solid #cbd5e1;border-top:3px solid #1e3a8a;vertical-align:top"><div style="font-size:11px;color:#64748b;font-weight:bold">' + lb + '</div><div style="font-size:18px;font-weight:bold;margin-top:0;color:#1e3a8a">' + E(v) + '<span style="font-size:13px">' + u + '</span></div><div style="font-size:10.5px;color:#64748b">' + m + '</div></td>';
