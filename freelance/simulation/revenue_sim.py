@@ -84,10 +84,12 @@ def with_trial(lift: float, cannibal: float = 0.5) -> Packages:
 
 def simulate(rng, base_inq, p0, pmax, reject, capacity_days, weeks,
              packages: Packages = BASE, conv_lift: float = 0.0, upsell: float = 0.0,
-             start_reviews: int = 0, start_net: float = 0.0):
+             start_reviews: int = 0, start_net: float = 0.0, net_fn=None):
     """한 번의 시뮬레이션. (기간 말 누적 실수령, 목표 달성 주 또는 None, 리뷰 수) 반환.
     start_reviews/start_net: 이미 쌓인 리뷰 수와 실수령(만원)에서 이어서 시뮬레이션 (calibrate.py용).
+    net_fn: 건당 실수령 계산 함수 (기본은 크몽 수수료 기준 net_of. 수수료 없는 채널 비교용).
     packages=BASE, conv_lift=0, upsell=0, start_*=0 이면 체험 패키지 도입 전 모델과 난수 호출 순서까지 동일함."""
+    net_fn = net_fn or net_of
     mix = np.array(packages.mix)
     base_mix = np.array(BASE.mix)
     reviews, cum_net, backlog_days = start_reviews, float(start_net), 0.0
@@ -121,7 +123,7 @@ def simulate(rng, base_inq, p0, pmax, reject, capacity_days, weeks,
             if jobs[0][0] <= 1e-9:
                 _, price, is_trial = jobs.pop(0)
                 if rng.random() < 0.95:
-                    pending.append((w + 1, net_of(price)))
+                    pending.append((w + 1, net_fn(price)))
                 if rng.random() < 0.70:
                     reviews += 1
                 if is_trial and upsell > 0 and rng.random() < upsell:
@@ -150,13 +152,13 @@ def summarize(nets, reach, reviews):
 
 
 def run(runs, seed, capacity_days, weeks=26, packages: Packages = BASE, conv_lift=0.0, upsell=0.0,
-        scenarios=None):
+        scenarios=None, net_fn=None):
     out = {}
     for name, (b, p0, pmax, rej) in (scenarios or SCENARIOS).items():
         rng = np.random.default_rng(seed)
         nets, reach, revs = [], [], []
         for _ in range(runs):
-            net, r, rv = simulate(rng, b, p0, pmax, rej, capacity_days, weeks, packages, conv_lift, upsell)
+            net, r, rv = simulate(rng, b, p0, pmax, rej, capacity_days, weeks, packages, conv_lift, upsell, net_fn=net_fn)
             nets.append(net)
             reach.append(r if r is not None else np.inf)
             revs.append(rv)
