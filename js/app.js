@@ -509,5 +509,7 @@
       document.head.appendChild(s);
     }
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+  // 내용 준비 완료 표시 (site.css의 첫 그리기 숨김 해제). 오류가 나도 반드시 표시
+  const go = () => { try { boot(); } finally { document.body.classList.add('smg-rdy'); } };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
 })();
