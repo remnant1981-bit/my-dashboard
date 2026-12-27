@@ -599,7 +599,7 @@ function weeklyData_(now) {
   const inq = q.v.filter((r) => String(g(r, FIELDS.company)).trim() && !NA_STAGE.test(String(g(r, H.stage))));
   const open = inq.filter((r) => String(g(r, FIELDS.status)).trim() !== '완료').map((r) => {
     const due = asDate_(g(r, H.due)), rep = asDate_(g(r, H.replied));
-    return { company: g(r, FIELDS.company), product: g(r, '제품 분류') || catName_(g(r, FIELDS.product)), owner: String(g(r, H.owner)).trim(), team: g(r, H.team), stage: String(g(r, H.stage)).trim() || String(g(r, FIELDS.status)).trim(), due: due, replied: rep, time: asDate_(g(r, FIELDS.time)), memo: String(g(r, H.memo) || '') };
+    return { company: g(r, FIELDS.company), product: g(r, '제품 분류') || catName_(g(r, FIELDS.product)) || '제품 미지정', owner: String(g(r, H.owner)).trim(), team: g(r, H.team), stage: String(g(r, H.stage)).trim() || String(g(r, FIELDS.status)).trim(), due: due, replied: rep, time: asDate_(g(r, FIELDS.time)), memo: String(g(r, H.memo) || '') };
   }).sort((a, b) => (a.due ? a.due.getTime() : 9e15) - (b.due ? b.due.getTime() : 9e15));
   // 접수 후 기준일(기본 30일)이 지난 문의는 보고 목록에서 제외 (건수만 표시, 시트에는 그대로 남음)
   const oldDays = cfgNum_(WEEKLY_OLD, 30, 7, 365), oldCut = new Date(today); oldCut.setDate(oldCut.getDate() - oldDays);
